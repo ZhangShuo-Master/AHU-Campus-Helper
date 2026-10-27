@@ -158,6 +158,8 @@ public final class LocalStore {
                 JSONObject object = new JSONObject();
                 object.put("version", 1);
                 object.put("ssid", profile.ssid);
+                object.put("security", profile.security);
+                object.put("passphrase", profile.passphrase);
                 writeEncrypted(networkFile, "network", object.toString());
             } catch (JSONException error) {
                 throw new IOException("无法编码本地网络配置", error);
@@ -231,7 +233,13 @@ public final class LocalStore {
             if (!(ssid instanceof String)) {
                 throw new JSONException("Invalid network fields");
             }
-            return new NetworkProfile((String) ssid);
+            // Profiles written before 0.4.0 only stored the SSID of an open network.
+            Object security = object.opt("security");
+            Object passphrase = object.opt("passphrase");
+            int securityType = security instanceof Integer
+                    ? (Integer) security : NetworkProfile.SECURITY_OPEN;
+            String secret = passphrase instanceof String ? (String) passphrase : "";
+            return new NetworkProfile((String) ssid, securityType, secret);
         } catch (JSONException | IllegalArgumentException error) {
             throw new IOException("本地网络配置损坏，请明确清除后重新设置", error);
         }

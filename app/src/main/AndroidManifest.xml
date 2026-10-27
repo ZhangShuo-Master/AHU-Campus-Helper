@@ -5,12 +5,15 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
-    <!-- Reading the current SSID is restricted by the platform. -->
+    <!-- Requesting/suggesting a specific Wi-Fi requires the change-Wi-Fi permission. -->
+    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
+    <!-- Scanning for visible networks and reading the current SSID require foreground location. -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
-    <!-- Android 13+ also uses Nearby devices for Wi-Fi information. -->
+    <!-- Android 13+ uses Nearby devices for Wi-Fi scanning and connection requests. -->
     <uses-permission
         android:name="android.permission.NEARBY_WIFI_DEVICES"
+        android:usesPermissionFlags="neverForLocation"
         tools:targetApi="33" />
 
     <application
