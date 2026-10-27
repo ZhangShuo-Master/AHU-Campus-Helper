@@ -56,4 +56,4 @@ APK 输出到 `app/build/outputs/apk/release/app-release.apk`。源码分享包�
 
 debug 构建专用于界面预览，包名为 `com.ahu.portalhelper.preview`，移除 INTERNET 权限，与正式应用的数据隔离。安装 debug APK 后，可运行 `tools/capture-preview.ps1 -Scenario ready`（也支持 success/error/empty）生成虚构账号的本地渲染图。预览包不能用于真实校园网认证；正式发布请使用 release APK。
 
-核心文件：`MainActivity.java`（界面）、`PortalClient.java`（Wi-Fi 请求及目标限制）、`PortalProtocol.java`（门户解析）、`LocalStore.java`（本地加密）、`ConnectionSettings.java`（连接配置）。协议证据及边界见 `docs/portal-protocol.md`。
+核心文件：`MainActivity.java`（界面）、`PortalClient.java`（Wi-Fi 请求及目标限制）、`PortalProtocol.java`（门户解析）、`LocalStore.java`（本地加密）、`ConnectionSettings.java`（连接配置）。项目结构、模块职责与维护流程见 `docs/ARCHITECTURE.md`；协议证据及边界见 `docs/portal-protocol.md`。
