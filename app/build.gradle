@@ -1,0 +1,52 @@
+plugins {
+    id 'com.android.application'
+}
+
+def releaseProperties = new Properties()
+def releasePropertiesFile = rootProject.file('.signing/release.properties')
+if (releasePropertiesFile.exists()) {
+    releasePropertiesFile.withInputStream { releaseProperties.load(it) }
+}
+
+android {
+    namespace 'com.ahu.portalhelper'
+    compileSdk 35
+    buildToolsVersion '35.0.0'
+
+    defaultConfig {
+        applicationId 'com.ahu.portalhelper'
+        minSdk 26
+        targetSdk 35
+        versionCode 4
+        versionName '0.2.0'
+    }
+
+    signingConfigs {
+        release {
+            if (releasePropertiesFile.exists()) {
+                storeFile rootProject.file(releaseProperties.getProperty('storeFile'))
+                storePassword releaseProperties.getProperty('storePassword')
+                keyAlias releaseProperties.getProperty('keyAlias')
+                keyPassword releaseProperties.getProperty('keyPassword')
+            }
+        }
+    }
+    buildTypes {
+        debug {
+            applicationIdSuffix '.preview'
+        }
+        release {
+            if (releasePropertiesFile.exists()) signingConfig signingConfigs.release
+            minifyEnabled false
+            debuggable false
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    lint {
+        abortOnError true
+        checkReleaseBuilds true
+    }
+}

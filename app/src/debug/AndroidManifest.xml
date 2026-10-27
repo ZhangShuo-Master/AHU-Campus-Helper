@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <!-- Preview builds have their own applicationId and cannot submit credentials. -->
+    <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />
+    <application android:label="校园助手 · 界面预览" tools:replace="android:label" />
+    <instrumentation
+        android:name="com.ahu.portalhelper.PreviewCapture"
+        android:targetPackage="${applicationId}"
+        android:label="Local synthetic UI preview" />
+</manifest>
