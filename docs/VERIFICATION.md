@@ -1,37 +1,37 @@
-# 0.3.1 验证记录
+# 0.3.2 验证记录
 
 日期：2026-10-27（Asia/Shanghai）
 
-版本：0.3.1 / versionCode 6；包名：`com.ahu.portalhelper`。
+版本：0.3.2 / versionCode 7；包名：`com.ahu.portalhelper`。
 
-本版改动：新增应用内自动连接 Wi-Fi 与附近网络选择器。“认证网络”只列出手机当前扫描到的真实 Wi-Fi，加密方式由扫描结果识别，用户选择网络并在需要时输入密码；选择结果与密码 AES-GCM 加密保存。一键认证在 Android 10+ 先通过系统 `WifiNetworkSpecifier` 连接目标 Wi-Fi，`onAvailable` 后复用该 `Network` 提交认证、记住本次网络，并通过 `WifiNetworkSuggestion` 把网络注册给系统供其他应用联网。Android 10 以下保持手动连接后一键认证。界面沿用 0.2.0，认证协议未修改。
+本版改动：认证网络改为使用手机系统 Wi-Fi 列表。点击“认证网络”调用 `Settings.ACTION_WIFI_SETTINGS`，用户在系统界面连接后返回应用；应用读取当前 SSID，加密保存为上次网络。一键认证在当前 SSID 与保存值一致时直接认证，否则打开系统列表并在返回后自动认证。移除应用内自建扫描、手输 SSID/加密方式和 Wi-Fi 密码保存；认证协议未修改。
 
 ## 已完成
 
 - Windows 本地执行 `assembleRelease` 与 `lintRelease`：`BUILD SUCCESSFUL`，Android Lint `No issues found.`
-- 纯 Java 离线测试：`PortalProtocolTest` 117 项断言 + `NetworkProfileTest` 31 项断言，合计 148 项，全部通过，无网络提交。
-- 学校公开首页、页面脚本及 IP 配置沿用 0.2.0 只读核对结论，本版未重新抓取。
-- 打包后 Manifest 权限核对：INTERNET、ACCESS_NETWORK_STATE、ACCESS_WIFI_STATE、CHANGE_NETWORK_STATE、CHANGE_WIFI_STATE、ACCESS_FINE_LOCATION、ACCESS_COARSE_LOCATION、NEARBY_WIFI_DEVICES。无存储、通讯录、相机、通知权限。
-- 本地源代码审查：网络配置与账密同样存入 noBackupFilesDir 加密文件（AAD=network）；Wi-Fi 密码不进入历史、日志或界面回显；扫描结果只存在于选择器内存中，不落盘；`WifiConnector` 请求回调注销于 Activity 销毁；错误文案仍为固定本地文本。
-- 签名沿用既有 `.signing/campus-release.jks`；`apksigner verify` 通过（APK Signature Scheme v2），`zipalign -c -v 4` 通过。证书 SHA-256：`e1f6ac98c9e234581a61370963e16bae977c70921e1744ef17b9b7d6c13c14eb`。覆盖安装 0.3.0 及更早版本不受影响（versionCode 5 → 6）。
+- 纯 Java 离线测试：`PortalProtocolTest` 117 项断言 + `NetworkProfileTest` 9 项断言，合计 126 项，全部通过，无网络提交。
+- 打包后 Manifest 权限核对：INTERNET、ACCESS_NETWORK_STATE、ACCESS_WIFI_STATE、ACCESS_FINE_LOCATION、ACCESS_COARSE_LOCATION、NEARBY_WIFI_DEVICES。无修改 Wi-Fi、存储、通讯录、相机、通知权限。
+- 本地源代码审查：不自行扫描 Wi-Fi、不保存 Wi-Fi 密码；只读取当前 SSID 并加密保存；认证仍绑定当前 `Network`；错误文案为固定本地文本。
+- 签名沿用既有 `.signing/campus-release.jks`；`apksigner verify` 通过（APK Signature Scheme v2），`zipalign -c -v 4` 通过。证书 SHA-256：`e1f6ac98c9e234581a61370963e16bae977c70921e1744ef17b9b7d6c13c14eb`。覆盖安装 0.3.1 及更早版本不受影响（versionCode 6 → 7）。
 
 ## 系统边界与设计依据
 
-- Android 10+ 的 `WifiNetworkSpecifier` 连接：首次连接某 AP 需系统弹窗确认；用户批准后，对同一 AP 的再次特定请求系统会跳过确认直接连接（官方文档“绕过用户批准”）。应用退出或注销回调后，系统按默认策略处理该连接。
-- 扫描：点击“认证网络”时请求 `ACCESS_FINE_LOCATION`（Android 系统对 Wi-Fi 扫描的强制要求，所有版本）并检查系统定位开关；Android 13+ 另请求 `NEARBY_WIFI_DEVICES` 用于连接。扫描结果只用于本次选择，不保存位置、不上传；隐藏网络、企业级、WEP/WPA/增强开放不显示或不可选。
-- 系统建议：`WifiNetworkSpecifier` 连接成功后调用 `WifiManager.addNetworkSuggestions()`，让认证后的网络可供设备其他应用使用；首次可能显示一次“允许保存网络”确认。拒绝时认证仍继续，但结果会提示可能只对本应用生效。
-- 认证仍绑定当次请求返回的 Wi-Fi `Network`，不使用移动数据通道；门户在系统验证互联网前即可访问，因此网络请求移除 `NET_CAPABILITY_INTERNET`。
+- Android 不允许普通第三方应用枚举系统设置页中的 Wi-Fi 列表或已保存网络；应用只能打开系统设置页，由用户选择和连接。
+- 读取当前 SSID 使用 `WifiManager.getConnectionInfo().getSSID()`；系统要求前台定位权限（Android 13+ 另需附近设备权限），无权限时返回 `<unknown ssid>`。
+- 应用不保存 Wi-Fi 密码；加密方式、企业级认证和系统已保存凭据全部由系统 Wi-Fi 设置管理。
+- 认证绑定当前 Wi-Fi `Network`，不使用移动数据通道；门户在系统验证互联网前即可访问。
 
 ## 实机验证及剩余范围
 
 尚未在本次更新中完成真机验证（无已连接设备）：
 
-1. 小米 15 Ultra / Android 15 覆盖安装 0.3.1。
-2. 首次一键认证：定位权限、附近设备权限、系统 Wi-Fi 连接确认弹窗、连接后自动认证成功；观察“允许保存网络”建议确认及拒绝后的提示。
-3. 第二次一键认证：同一网络免系统确认直接连接并认证。
-4. “认证网络”选择器：仅列出当前真实可见的 Wi-Fi；开放网络直接保存，WPA2/WPA3 输入密码；拒绝定位/关闭定位/关闭 Wi-Fi 时的空列表提示；“重新搜索”行为；选择后一键认证使用新网络。
-5. 权限被拒绝时的降级路径：使用当前已连 Wi-Fi 认证或提示手动连接。
-6. Android 10 以下设备的手动连接路径提示。
+1. 小米 15 Ultra / Android 15 覆盖安装 0.3.2。
+2. “认证网络”打开系统 Wi-Fi 列表；连接后返回，应用正确显示并记住 SSID。
+3. 首次一键认证：未连接目标网络时打开系统列表，连接后返回自动认证。
+4. 当前已连接记住网络时，一键认证直接成功；再次点击显示已认证。
+5. 换网：系统列表连接另一网络后返回，应用更新上次网络并按新网络认证。
+6. 权限被拒绝、拒绝定位、Wi-Fi 关闭、返回时未连接等失败路径。
+7. Android 8/9 系统设置页返回与 SSID 读取兼容性。
 
 没有为测试注销当前会话或提交错误账密。若加密数据因系统变化无法读取，可先清除账号、记录和网络配置；仍无法恢复时，在系统应用设置中清除本应用数据后重新填写。
 

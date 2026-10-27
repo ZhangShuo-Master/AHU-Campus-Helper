@@ -158,8 +158,6 @@ public final class LocalStore {
                 JSONObject object = new JSONObject();
                 object.put("version", 1);
                 object.put("ssid", profile.ssid);
-                object.put("security", profile.security);
-                object.put("passphrase", profile.passphrase);
                 writeEncrypted(networkFile, "network", object.toString());
             } catch (JSONException error) {
                 throw new IOException("无法编码本地网络配置", error);
@@ -230,13 +228,10 @@ public final class LocalStore {
             JSONObject object = new JSONObject(text);
             requireVersion(object);
             Object ssid = object.get("ssid");
-            Object security = object.get("security");
-            Object passphrase = object.get("passphrase");
-            if (!(ssid instanceof String) || !(security instanceof Integer)
-                    || !(passphrase instanceof String)) {
+            if (!(ssid instanceof String)) {
                 throw new JSONException("Invalid network fields");
             }
-            return new NetworkProfile((String) ssid, (Integer) security, (String) passphrase);
+            return new NetworkProfile((String) ssid);
         } catch (JSONException | IllegalArgumentException error) {
             throw new IOException("本地网络配置损坏，请明确清除后重新设置", error);
         }
