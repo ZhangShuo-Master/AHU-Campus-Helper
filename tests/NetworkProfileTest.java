@@ -41,6 +41,28 @@ public final class NetworkProfileTest {
                 "wpa2 passphrase kept");
         check(new NetworkProfile("ssid", NetworkProfile.SECURITY_WPA3, "12345678").passphrase.equals("12345678"),
                 "wpa3 passphrase kept");
+
+        // Security is derived from the live scan result, never chosen by the user.
+        equal(NetworkProfile.SECURITY_WPA2,
+                NetworkProfile.securityFromCapabilities("[WPA2-PSK-CCMP][ESS]"), "scan wpa2");
+        equal(NetworkProfile.SECURITY_WPA2,
+                NetworkProfile.securityFromCapabilities("[WPA2-PSK-CCMP][WPA3-SAE-CCMP][ESS]"),
+                "scan wpa2/wpa3 transition");
+        equal(NetworkProfile.SECURITY_WPA3,
+                NetworkProfile.securityFromCapabilities("[WPA3-SAE-CCMP][ESS]"), "scan wpa3");
+        equal(NetworkProfile.SECURITY_OPEN,
+                NetworkProfile.securityFromCapabilities("[ESS]"), "scan open");
+        equal(-1, NetworkProfile.securityFromCapabilities("[WPA2-EAP-CCMP][ESS]"),
+                "reject enterprise");
+        equal(-1, NetworkProfile.securityFromCapabilities("[WEP][ESS]"), "reject wep");
+        equal(-1, NetworkProfile.securityFromCapabilities("[RSN-OWE-CCMP][ESS]"), "reject owe");
+        equal(-1, NetworkProfile.securityFromCapabilities("[WPA-PSK-TKIP][ESS]"), "reject wpa1");
+        check(NetworkProfile.unsupportedReason("[WPA2-EAP-CCMP]").contains("企业级"),
+                "enterprise reason is local");
+        check(NetworkProfile.defaultCampus().sameAs(new NetworkProfile("ahu.portal",
+                NetworkProfile.SECURITY_OPEN, "")), "same profile values");
+        check(!NetworkProfile.defaultCampus().sameAs(new NetworkProfile("ahu.portal",
+                NetworkProfile.SECURITY_WPA2, "12345678")), "different security is not same profile");
         System.out.println("NetworkProfile: " + assertions + " assertions passed; no network requests performed.");
     }
 

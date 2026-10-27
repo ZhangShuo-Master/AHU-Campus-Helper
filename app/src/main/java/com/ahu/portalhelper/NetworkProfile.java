@@ -1,6 +1,7 @@
 package com.ahu.portalhelper;
 
 import java.nio.charset.StandardCharsets;
+import java.util.Locale;
 
 /** Last Wi-Fi selected for authentication. Kept free of Android APIs for offline tests. */
 public final class NetworkProfile {
@@ -35,6 +36,37 @@ public final class NetworkProfile {
 
     public static NetworkProfile defaultCampus() {
         return new NetworkProfile("ahu.portal", SECURITY_OPEN, "");
+    }
+
+    /** Maps a scan-result capability string to a supported security type, or -1 if unsupported. */
+    public static int securityFromCapabilities(String capabilities) {
+        if (capabilities == null || capabilities.trim().isEmpty()) return SECURITY_OPEN;
+        String caps = capabilities.toUpperCase(Locale.ROOT);
+        if (caps.contains("EAP") || caps.contains("IEEE8021X") || caps.contains("WEP")
+                || caps.contains("OWE") || caps.contains("WAPI")) {
+            return -1;
+        }
+        if (caps.contains("SAE") || caps.contains("WPA3")) {
+            // WPA2/WPA3 transition networks are most compatible through WPA2-PSK.
+            return caps.contains("WPA2") || caps.contains("PSK")
+                    ? SECURITY_WPA2 : SECURITY_WPA3;
+        }
+        if (caps.contains("WPA2") || caps.contains("RSN")) {
+            return SECURITY_WPA2;
+        }
+        if (caps.contains("WPA")) return -1;
+        if (caps.contains("PSK")) return SECURITY_WPA2;
+        return SECURITY_OPEN;
+    }
+
+    /** Fixed local reason for an unsupported scan result; never includes server or scan text. */
+    public static String unsupportedReason(String capabilities) {
+        String caps = capabilities == null ? "" : capabilities.toUpperCase(Locale.ROOT);
+        if (caps.contains("EAP") || caps.contains("IEEE8021X")) return "企业级认证暂不支持";
+        if (caps.contains("WEP")) return "WEP 加密暂不支持";
+        if (caps.contains("OWE")) return "增强开放网络暂不支持";
+        if (caps.contains("WAPI")) return "WAPI 加密暂不支持";
+        return "该网络加密方式暂不支持";
     }
 
     /** Compares values without exposing the passphrase in logs or UI. */
