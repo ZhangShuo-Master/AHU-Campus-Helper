@@ -4,7 +4,8 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
-$adb = Join-Path $projectRoot '.tools/android-sdk/platform-tools/adb.exe'
+$toolchainRoot = if ($env:CAMPUS_TOOLCHAIN_ROOT) { $env:CAMPUS_TOOLCHAIN_ROOT } else { $projectRoot }
+$adb = Join-Path $toolchainRoot '.tools/android-sdk/platform-tools/adb.exe'
 $previewPackage = 'com.ahu.portalhelper.preview'
 $instrumentStart = New-Object System.Diagnostics.ProcessStartInfo
 $instrumentStart.FileName = $adb

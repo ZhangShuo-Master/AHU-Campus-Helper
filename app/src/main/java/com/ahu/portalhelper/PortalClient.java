@@ -47,9 +47,12 @@ public final class PortalClient {
     }
 
     public PortalProtocol.Result login(LocalStore.Account account, ConnectionSettings settings) throws IOException {
-        cancelled = false;
-        Network wifi = findWifi();
-        if (wifi == null) throw new UserFacingException("请先连接 ahu.portal，再点击一键认证。");
+        return login(account, settings, findWifi());
+    }
+
+    /** The connection coordinator supplies the exact selected Wi-Fi; never fall back to another network. */
+    public PortalProtocol.Result login(LocalStore.Account account, ConnectionSettings settings, Network wifi) throws IOException {
+        if (!isWifi(wifi)) throw new UserFacingException("所选 Wi-Fi 已断开，请重新点击一键认证。");
         String phase = "访问认证首页";
         try {
             String home = get(wifi, PortalProtocol.HOME_URL, settings);

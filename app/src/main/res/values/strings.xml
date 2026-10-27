@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">安大校园网助手</string>
+    <string name="connecting_wifi">正在连接 Wi-Fi…</string>
+    <string name="target_wifi_connected">● 目标 Wi-Fi 已连接</string>
 </resources>

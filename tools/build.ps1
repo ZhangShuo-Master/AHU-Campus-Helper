@@ -3,8 +3,9 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
-$portableJdk = Join-Path $projectRoot '.tools/jdk'
-$portableSdk = Join-Path $projectRoot '.tools/android-sdk'
+$toolchainRoot = if ($env:CAMPUS_TOOLCHAIN_ROOT) { $env:CAMPUS_TOOLCHAIN_ROOT } else { $projectRoot }
+$portableJdk = Join-Path $toolchainRoot '.tools/jdk'
+$portableSdk = Join-Path $toolchainRoot '.tools/android-sdk'
 if (Test-Path -LiteralPath (Join-Path $portableJdk 'bin/java.exe')) {
     $env:JAVA_HOME = $portableJdk
     $env:PATH = (Join-Path $portableJdk 'bin') + [IO.Path]::PathSeparator + $env:PATH
@@ -13,8 +14,8 @@ if (Test-Path -LiteralPath $portableSdk) {
     $env:ANDROID_HOME = $portableSdk
     $env:ANDROID_SDK_ROOT = $portableSdk
 }
-if (Test-Path -LiteralPath (Join-Path $projectRoot '.tools')) {
-    $env:GRADLE_USER_HOME = Join-Path $projectRoot '.tools/gradle-user-home'
+if (Test-Path -LiteralPath (Join-Path $toolchainRoot '.tools')) {
+    $env:GRADLE_USER_HOME = Join-Path $toolchainRoot '.tools/gradle-user-home'
 }
 if (-not $env:JAVA_HOME -or -not (Test-Path -LiteralPath (Join-Path $env:JAVA_HOME 'bin/java.exe'))) {
     throw 'Set JAVA_HOME to a JDK 17 installation or install a portable JDK in .tools/jdk.'

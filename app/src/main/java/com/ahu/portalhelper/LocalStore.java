@@ -38,6 +38,7 @@ public final class LocalStore {
 
     private final AtomicFile accountFile;
     private final AtomicFile historyFile;
+    private final AtomicFile networkFile;
 
     public static final class Account {
         public final String username;
@@ -63,6 +64,7 @@ public final class LocalStore {
         File directory = context.getApplicationContext().getNoBackupFilesDir();
         accountFile = new AtomicFile(new File(directory, "account.v1.enc"));
         historyFile = new AtomicFile(new File(directory, "history.v1.enc"));
+        networkFile = new AtomicFile(new File(directory, "network.v1.enc"));
     }
 
     /** Returns null only when no saved account exists; corrupted data always throws. */
@@ -140,6 +142,37 @@ public final class LocalStore {
         }
     }
 
+    /** Returns null only when no network was saved; corrupted data always throws. */
+    public NetworkProfile loadNetwork() throws IOException {
+        synchronized (LOCK) {
+            return readNetwork();
+        }
+    }
+
+    public void saveNetwork(NetworkProfile profile) throws IOException {
+        if (profile == null) throw new IllegalArgumentException("网络配置不能为空");
+        synchronized (LOCK) {
+            // Do not silently overwrite an unreadable profile; offer an explicit clear in the UI.
+            readNetwork();
+            try {
+                JSONObject object = new JSONObject();
+                object.put("version", 1);
+                object.put("ssid", profile.ssid);
+                object.put("security", profile.security);
+                object.put("passphrase", profile.passphrase);
+                writeEncrypted(networkFile, "network", object.toString());
+            } catch (JSONException error) {
+                throw new IOException("无法编码本地网络配置", error);
+            }
+        }
+    }
+
+    public void clearNetwork() throws IOException {
+        synchronized (LOCK) {
+            deleteFile(networkFile);
+        }
+    }
+
     private Account readAccount() throws IOException {
         String text = readEncrypted(accountFile, "account");
         if (text == null) {
@@ -187,6 +220,31 @@ public final class LocalStore {
             return entries;
         } catch (JSONException error) {
             throw new IOException("本地记录数据损坏，请明确清除后重试", error);
+        }
+    }
+
+    private NetworkProfile readNetwork() throws IOException {
+        String text = readEncrypted(networkFile, "network");
+        if (text == null) return null;
+        try {
+            JSONObject object = new JSONObject(text);
+            requireVersion(object);
+            Object ssid = object.get("ssid");
+            if (!(ssid instanceof String)) {
+                throw new JSONException("Invalid network fields");
+            }
+            // Profiles written before 0.4.0 only stored the SSID of an open network.
+            Object security = object.opt("security");
+            Object passphrase = object.opt("passphrase");
+            if ((security != null || passphrase != null)
+                    && (!(security instanceof Integer) || !(passphrase instanceof String))) {
+                throw new JSONException("Invalid security fields");
+            }
+            int securityType = security == null ? NetworkProfile.SECURITY_OPEN : (Integer) security;
+            String secret = passphrase == null ? "" : (String) passphrase;
+            return new NetworkProfile((String) ssid, securityType, secret);
+        } catch (JSONException | IllegalArgumentException error) {
+            throw new IOException("本地网络配置损坏，请明确清除后重新设置", error);
         }
     }
 
@@ -284,7 +342,7 @@ public final class LocalStore {
             }
             return (SecretKey) key;
         }
-        if (!mayCreate || exists(accountFile) || exists(historyFile)) {
+        if (!mayCreate || exists(accountFile) || exists(historyFile) || exists(networkFile)) {
             throw new GeneralSecurityException("Existing encrypted data has no matching key");
         }
         KeyGenerator generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES,
