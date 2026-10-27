@@ -1,42 +1,38 @@
-# 0.2.0 验证记录
+# 0.3.0 验证记录
 
 日期：2026-10-27（Asia/Shanghai）
 
-版本：0.2.0 / versionCode 4；包名：`com.ahu.portalhelper`。
+版本：0.3.0 / versionCode 5；包名：`com.ahu.portalhelper`。
 
-本版改动：更新首页、账号输入框、连接记录和设置的视觉样式；认证按钮、账号及工具入口支持按屏宽与字号排列。新增本地矢量插图表达准备、认证中、已认证和待处理状态。认证协议和本地存储未修改。
-
-沿用 0.1.2 修复：学校 `a42.js` 的 `portal_login_err` 明确将代码 2 定义为“终端IP已经在线”。应用将其显示为“当前设备已认证”，不再误报账密错误；提示说明此状态不代表已重新校验保存的账密。
+本版改动：新增应用内自动连接 Wi-Fi。新增“认证网络”卡片与 `NetworkProfile` 配置（开放网络 / WPA2 / WPA3 个人版，随账密一起 AES-GCM 加密保存）；一键认证在 Android 10+ 先通过系统 `WifiNetworkSpecifier` 连接目标 Wi-Fi，`onAvailable` 后复用该 `Network` 提交认证、记住本次网络，并通过 `WifiNetworkSuggestion` 把网络注册给系统供其他应用联网。Android 10 以下保持手动连接后一键认证。界面沿用 0.2.0，认证协议未修改。
 
 ## 已完成
 
-- Windows 本地执行 `assembleRelease` 与 `lintRelease`：`BUILD SUCCESSFUL`。
-- Android Lint 最终结果：`No issues found.`
-- 纯 Java 协议测试：117 项断言全部通过，无网络提交。
-- 学校公开首页、页面脚本及 IP 配置的只读核对；真机测试由用户在手机上点击，账密仅由手机应用发送给学校。没有读取或导出用户账密，没有调用注销接口。
-- APK 签名验证：`apksigner verify` 通过，APK Signature Scheme v2，RSA 3072。最低支持 API 26，不需要 v1 签名。
-- 签名证书 SHA-256：`e1f6ac98c9e234581a61370963e16bae977c70921e1744ef17b9b7d6c13c14eb`。
-- `zipalign -c -v 4` 校验通过。
-- 检查打包后的 Manifest：minSdk 26，targetSdk 35；release 不启用 debuggable；allowBackup=false；包含备份排除规则。
-- 打包权限只有 INTERNET、ACCESS_NETWORK_STATE、ACCESS_WIFI_STATE，没有定位、存储、通讯录、通知等权限。
-- 本地源代码审查：加密文件在 noBackupFilesDir；Keystore AES-GCM；无凭据日志、WebView、第三方运行时 SDK；固定服务器 IP、禁自动重定向；错误消息脱敏。
+- Windows 本地执行 `assembleRelease` 与 `lintRelease`：`BUILD SUCCESSFUL`，Android Lint `No issues found.`
+- 纯 Java 离线测试：`PortalProtocolTest` 117 项断言 + `NetworkProfileTest` 20 项断言，全部通过，无网络提交。
+- 学校公开首页、页面脚本及 IP 配置沿用 0.2.0 只读核对结论，本版未重新抓取。
+- 打包后 Manifest 权限核对：INTERNET、ACCESS_NETWORK_STATE、ACCESS_WIFI_STATE、CHANGE_NETWORK_STATE、CHANGE_WIFI_STATE、ACCESS_FINE_LOCATION（maxSdkVersion 32）、ACCESS_COARSE_LOCATION（maxSdkVersion 32）、NEARBY_WIFI_DEVICES（neverForLocation）。无存储、通讯录、相机、通知权限。
+- 本地源代码审查：网络配置与账密同样存入 noBackupFilesDir 加密文件（AAD=network）；Wi-Fi 密码不进入历史、日志或界面回显；`WifiConnector` 请求回调注销于 Activity 销毁；错误文案仍为固定本地文本。
+- 签名沿用既有 `.signing/campus-release.jks`；`apksigner verify` 通过（APK Signature Scheme v2），`zipalign -c -v 4` 通过。证书 SHA-256：`e1f6ac98c9e234581a61370963e16bae977c70921e1744ef17b9b7d6c13c14eb`。覆盖安装 0.2.0 及更早版本不受影响（versionCode 4 → 5）。
+
+## 系统边界与设计依据
+
+- Android 10+ 的 `WifiNetworkSpecifier` 连接：首次连接某 AP 需系统弹窗确认；用户批准后，对同一 AP 的再次特定请求系统会跳过确认直接连接（官方文档“绕过用户批准”）。应用退出或注销回调后，系统按默认策略处理该连接。
+- 权限：Android 13+ 申请 `NEARBY_WIFI_DEVICES`（声明 neverForLocation）；Android 10–12 申请前台定位（maxSdkVersion=32）。该权限仅用于发起系统 Wi-Fi 连接请求，应用不扫描周边网络。
+- 系统建议：`WifiNetworkSpecifier` 连接成功后调用 `WifiManager.addNetworkSuggestions()`，让认证后的网络可供设备其他应用使用；首次可能显示一次“允许保存网络”确认。拒绝时认证仍继续，但结果会提示可能只对本应用生效。
+- 认证仍绑定当次请求返回的 Wi-Fi `Network`，不使用移动数据通道；门户在系统验证互联网前即可访问，因此网络请求移除 `NET_CAPABILITY_INTERNET`。
 
 ## 实机验证及剩余范围
 
-已连接已授权 USB 调试的小米 15 Ultra / Android 15，使用 `adb install -r` 覆盖安装 0.2.0 成功，未卸载或清除正式应用数据。用户此前在 0.1.2 确认账号正常保存、再次点击显示“当前设备已认证”；本版未重新提交真实认证，保留该协议修复。
+尚未在本次更新中完成真机验证（无已连接设备）：
 
-在同一手机上安装与正式包隔离的 `com.ahu.portalhelper.preview`，使用虚构账号渲染 ready/success/error 三种状态，并逐张检查 PNG：标题、长提示、主按钮和工具入口没有重叠。预览包移除 INTERNET 权限，保持 FLAG_SECURE，通过自身 View.draw 生成图片；未截图或读取正式账号。检查后已移除临时预览包。图片保存在开发目录 `build/ui-previews/`。
+1. 小米 15 Ultra / Android 15 覆盖安装 0.3.0。
+2. 首次一键认证：附近设备/定位权限弹窗、系统 Wi-Fi 连接确认弹窗、连接后自动认证成功；观察“允许保存网络”建议确认及拒绝后的提示。
+3. 第二次一键认证：同一网络免系统确认直接连接并认证。
+4. “认证网络”卡片：修改 SSID/加密方式/密码、清除配置、恢复默认；WPA2 网络的连接与认证。
+5. 权限被拒绝时的降级路径：使用当前已连 Wi-Fi 认证或提示手动连接。
+6. Android 10 以下设备的手动连接路径提示。
 
-窄屏和大字号的纵向排列经代码检查，尚未在本次测试中调整系统字号逐档实测。账号、设置及记录弹窗做了样式更新和滚动处理，未为验证而修改用户账密或删除记录。
-
-尚未在本次测试中完整验证的范围：
-
-1. 离开校园覆盖范围后重新接入并认证的完整流程。
-2. 其他 Android 手机兼容性、错误账密提示。
-3. 修改和清除本机账号、查看和清空记录。
-
-没有为测试注销当前会话或提交错误账密。本次用户反馈验证了重复认证提示，不能据此声称保存的密码重新通过服务器校验或任意网站均可访问。
-
-仅反馈固定状态文案即可。无需提供密码、完整请求 URL、包含账密的网络记录。若加密数据因系统变化无法读取，可先清除账号和记录；仍无法恢复时，在系统应用设置中清除本应用数据后重新填写。
+没有为测试注销当前会话或提交错误账密。若加密数据因系统变化无法读取，可先清除账号、记录和网络配置；仍无法恢复时，在系统应用设置中清除本应用数据后重新填写。
 
 学校接口使用 HTTP，APK 无法在不改变校方服务器的前提下把这一段通信升级为可靠的 HTTPS；本地加密与传输安全是不同边界。

@@ -1,6 +1,6 @@
 # 项目结构与模块说明
 
-> 维护文档 · 对应版本 0.2.0（versionCode 4）· 最后更新 2026-10-27
+> 维护文档 · 对应版本 0.3.0（versionCode 5）· 最后更新 2026-10-27
 
 本文面向后续开发和维护，说明项目目标、目录组织、各模块职责、认证流程、安全边界、测试与发版方式。面向使用者的安装说明见根目录 `README.md`；学校门户的协议证据与边界见 `docs/portal-protocol.md`；最近一次发布验证记录见 `docs/VERIFICATION.md`。
 
@@ -8,20 +8,21 @@
 
 ### 1.1 目标
 
-面向安徽大学 `ahu.portal` 校园 Wi-Fi 的非官方 Android 认证工具。用户先在系统设置中连接校园 Wi-Fi，再打开应用点击“一键认证”，应用在本地完成门户页面解析并通过 HTTP GET 向学校 Dr.COM 门户提交账密。
+面向安徽大学 `ahu.portal` 校园 Wi-Fi 的非官方 Android 认证工具。用户打开应用点击“一键认证”：Android 10+ 上应用先通过系统 `WifiNetworkSpecifier` 连接保存的认证网络，再在本地完成门户页面解析并通过 HTTP GET 向学校 Dr.COM 门户提交账密；Android 10 以下需先手动连接 Wi-Fi。
 
 设计目标：
 
-- 只做一件事：在已连接校园 Wi-Fi 的前提下完成一次门户认证。
+- 只做一件事：在点击一键认证时连接目标 Wi-Fi 并完成一次门户认证。
 - 不需要 Root，不依赖 WebView，不引入第三方运行时。
-- 账密只在设备本地加密保存，只发送到固定的学校认证服务器。
-- 协议识别失败时停止并给出固定提示，不猜测参数、不反复重试。
+- 账密与 Wi-Fi 配置只在设备本地加密保存，只发送到固定的学校认证服务器。
+- 协议识别失败时停止并给出固定提示，不猜测参数、不反复重试；不做后台自动连接或认证。
 
 ### 1.2 非目标（明确不做）
 
-- 不做后台自动登录、定时重连、开机自启或常驻服务。
-- 不读取 SSID（因此不申请定位权限），无法替用户判断当前 Wi-Fi 名称。
+- 不做后台自动登录、定时重连、开机自启或常驻服务；自动连接只发生在用户点击一键认证时。
+- 不扫描周边 Wi-Fi、不读取 SSID（因此不申请后台定位），无法替用户发现可用网络列表；换网由用户在“认证网络”卡片中指定。
 - 不支持其他学校、其他门户厂商或其他认证方案；服务器地址硬编码为 `172.16.253.3`。
+- 不支持企业级加密、隐藏 SSID、WEP/WAPI 及需门户页二次确认的加密网络。
 - 不做广告、统计、云后台、自动更新、账号同步。
 - 不修改学校服务器上的密码，不提供注销入口。
 
@@ -65,6 +66,7 @@ powershell -ExecutionPolicy Bypass -File tools/capture-preview.ps1 -Scenario rea
 
 ```
 PortalProtocol: 117 assertions passed; no network requests performed.
+NetworkProfile: 20 assertions passed; no network requests performed.
 ```
 
 APK 输出路径：`app/build/outputs/apk/release/app-release.apk`。
@@ -102,9 +104,11 @@ net_android/
 │       │   ├── AndroidManifest.xml   # 权限、备份策略、网络安全配置
 │       │   ├── java/com/ahu/portalhelper/
 │       │   │   ├── MainActivity.java      # 唯一界面与交互编排
+│       │   │   ├── WifiConnector.java     # 系统 Wi-Fi 连接请求（Android 10+）
+│       │   │   ├── NetworkProfile.java    # 认证网络配置模型（纯 Java）
 │       │   │   ├── PortalClient.java      # Wi-Fi 绑定与 HTTP 传输
 │       │   │   ├── PortalProtocol.java    # 门户解析、URL 构造、结果判定（纯 Java）
-│       │   │   ├── LocalStore.java        # 账密与历史的加密存储
+│       │   │   ├── LocalStore.java        # 账密/网络/历史的加密存储
 │       │   │   ├── ConnectionSettings.java# 端口与超时设置
 │       │   │   ├── SignalView.java        # 状态插图（自绘）
 │       │   │   └── UiIcon.java            # 线性图标（自绘）
@@ -116,7 +120,9 @@ net_android/
 │       └── debug/
 │           ├── AndroidManifest.xml   # 移除 INTERNET、注册 instrumentation
 │           └── java/.../PreviewCapture.java
-├── tests/PortalProtocolTest.java     # 纯 Java 离线协议测试（自定义断言）
+├── tests/
+│   ├── PortalProtocolTest.java     # 纯 Java 离线协议测试（自定义断言）
+│   └── NetworkProfileTest.java     # 认证网络配置校验测试
 ├── tools/
 │   ├── build.ps1                     # 构建 + lint
 │   ├── test.ps1                      # 编译并运行协议测试
@@ -154,25 +160,25 @@ net_android/
                     │         MainActivity          │
                     │  界面构建 / 状态机 / 对话框    │
                     │  主线程 + 单线程 Executor      │
-                    └───────┬──────────────┬────────┘
-                            │              │
-              ┌─────────────▼───┐   ┌──────▼──────────────┐
-              │  PortalClient   │   │  LocalStore          │
-              │  Wi-Fi 绑定     │   │  AES-256-GCM 加密    │
-              │  HTTP 传输      │   │  account / history   │
-              └───────┬─────────┘   └──────────────────────┘
-                      │
-              ┌───────▼──────────────┐   ┌──────────────────────┐
-              │  PortalProtocol      │   │ ConnectionSettings   │
-              │  纯函数：解析/构造    │   │ 端口 801 / 超时 12s   │
-              │  无网络、无 Android   │   └──────────────────────┘
-              └──────────────────────┘
+                    └───┬──────────┬─────────┬─────┘
+                        │          │         │
+          ┌─────────────▼───┐ ┌────▼───────┐ ┌▼─────────────────────┐
+          │  WifiConnector  │ │PortalClient│ │  LocalStore           │
+          │  系统 Wi-Fi 请求 │ │Wi-Fi 绑定  │ │  AES-256-GCM 加密     │
+          │  (API 29+)      │ │HTTP 传输   │ │  account/network/     │
+          └─────────────────┘ └────┬───────┘ │  history              │
+                                 ┌─▼─────────┐└──────────────────────┘
+                                 │PortalProtocol│  ┌──────────────────┐
+                                 │ 纯函数：解析  │  │ ConnectionSettings│
+                                 │ 无网络       │  │ 端口801/超时12s    │
+                                 └──────────────┘  └──────────────────┘
 ```
 
 关键约束：
 
-- `PortalProtocol` 不引用任何 Android 类，可在桌面 JVM 上直接测试；它只负责“把页面文本变成会话”“把会话和账密变成 URL”“把响应文本变成结果”。
-- `PortalClient` 是唯一发起网络请求的类，负责选择 Wi-Fi `Network`、固定目标校验、超时、重定向拦截和取消。
+- `PortalProtocol` 与 `NetworkProfile` 不引用任何 Android 类，可在桌面 JVM 上直接测试；前者负责“把页面文本变成会话”“把会话和账密变成 URL”“把响应文本变成结果”，后者描述认证网络并做输入校验。
+- `WifiConnector` 是唯一发起系统 Wi-Fi 连接请求的类（Android 10+），只返回系统回调给出的 `Network` 或失败文案。
+- `PortalClient` 是唯一发起 HTTP 请求的类，负责目标固定校验、超时、重定向拦截和取消；既可使用 `WifiConnector` 返回的 `Network`，也可自行查找已连接的 Wi-Fi。
 - `MainActivity` 不直接解析协议、不直接拼 URL，只编排调用和展示固定文案。
 
 ### 4.2 一次认证的调用链
@@ -181,9 +187,14 @@ net_android/
 点击“一键认证”
   → MainActivity.startLogin()
       → LocalStore.loadAccount()、ConnectionSettings.load()
-      → PortalClient.findWifi()
+      → 检查“认证网络”配置与 Android 版本
+      → [API 29+] 申请附近设备/定位权限
+      → 主线程发起 WifiConnector.connect()
+          → ConnectivityManager.requestNetwork(WifiNetworkSpecifier)
+          → 系统弹窗/自动批准 → onAvailable(Network)
       → executor.execute()
-          → PortalClient.login(account, settings)
+          → LocalStore.saveNetwork(本次网络)
+          → PortalClient.login(account, settings, network)
               → GET http://172.16.253.3/                     (首页)
               → PortalProtocol.parseHomepageAlreadyOnline()
               → GET /drcom/chkstatus?callback=dr1003          (只读状态)
@@ -202,23 +213,24 @@ net_android/
 
 ### 5.1 MainActivity.java
 
-职责：唯一的 Activity，纯代码构建界面，持有 `LocalStore`、`PortalClient` 和单线程 `ExecutorService`。
+职责：唯一的 Activity，纯代码构建界面，持有 `LocalStore`、`PortalClient`、`WifiConnector` 和单线程 `ExecutorService`。
 
 生命周期与安全设置：
 
 | 位置 | 行为 |
 |---|---|
-| `onCreate` | 添加 `FLAG_SECURE`（禁止截图/最近任务预览）；设置浅色状态栏与导航栏；API 33+ 调用 `setRecentsScreenshotEnabled(false)`；初始化存储与网络客户端；`buildScreen()`；`refreshAccount()` |
+| `onCreate` | 添加 `FLAG_SECURE`（禁止截图/最近任务预览）；设置浅色状态栏与导航栏；API 33+ 调用 `setRecentsScreenshotEnabled(false)`；初始化存储、网络客户端与 `WifiConnector`；`buildScreen()`；`refreshNetworkProfile()`；`refreshAccount()` |
 | `onResume` | 非认证中时刷新 Wi-Fi 徽标与默认状态 |
-| `onDestroy` | `client.cancel()` 中断进行中的连接，`executor.shutdownNow()` |
+| `onDestroy` | 清空待处理的权限请求数据；`wifiConnector.close()` 注销 Wi-Fi 回调；`client.cancel()` 中断 HTTP；`executor.shutdownNow()` |
 
 界面结构（自上而下）：
 
 1. 品牌行：渐变图标、标题“校园网助手”、副标题、“本地版”标签。
-2. 连接卡片：Wi-Fi 徽标、目标 `ahu.portal`、`SignalView` 状态插图、状态标题/说明、“一键认证”主按钮、“切换 / 连接 Wi-Fi”次按钮。
+2. 连接卡片：Wi-Fi 徽标、目标 SSID、`SignalView` 状态插图、状态标题/说明、“一键认证”主按钮、“系统 Wi-Fi 设置”次按钮。
 3. 账号卡片：显示掩码账号或“添加账号”，点击打开账号对话框。
-4. 工具行：连接记录、连接设置两个入口。
-5. 底部：隐私说明文字与“隐私与使用说明 · v0.2.0”按钮。
+4. 认证网络卡片：显示当前 SSID 与加密方式，点击打开网络设置对话框。
+5. 工具行：连接记录、连接设置两个入口。
+6. 底部：隐私说明文字与“隐私与使用说明 · v0.3.0”按钮。
 
 响应式规则：`fontScale > 1.3` 或 `screenWidthDp < 360` 时，连接卡片顶部信息、工具行改为纵向排列，避免大字或窄屏重叠。
 
@@ -228,11 +240,17 @@ net_android/
 |---|---|
 | `buildScreen()` | 全部视图在此构建；颜色常量集中在类顶部（`INK`、`GREEN` 实为靛蓝 `#4F46E5`、`MUTED`、`BG`、`PALE`、`SUCCESS`、`WARNING`） |
 | `refreshAccount()` | 读取账号，成功则显示 `mask(username) + " · 已加密保存"`；解密失败则提示到账号设置处理 |
-| `updateNetwork()` | 通过 `PortalClient.findWifi()` 判断 Wi-Fi；更新徽标颜色与默认状态；未保存账号时按钮文案改为“填写账号，开始使用” |
-| `startLogin()` | 校验账号/设置/Wi-Fi；`setBusy(true)`；后台执行 `client.login()`；无论成败都写一条历史；回主线程恢复按钮并显示结果 |
-| `setBusy()` | 禁用主按钮与账号/设置/记录/Wi-Fi 四个入口，调整透明度；按钮文案切换为“正在认证…” |
+| `refreshNetworkProfile()` | 读取 `network.v1.enc`；不存在时使用默认 `ahu.portal`/开放网络；解密失败则置 `networkProfileUnreadable` 并提示清除 |
+| `updateNetwork()` | 通过 `PortalClient.findWifi()` 判断当前是否已有 Wi-Fi；更新徽标与默认状态文案；API 29+ 显示“将自动连接”，以下显示“等待 Wi-Fi” |
+| `startLogin()` | 校验账号、网络配置、设置；API 29+ 先申请权限并启动 `WifiConnector`，连接成功后进入 `runLogin()`；API 26–28 要求已有 Wi-Fi，直接进入 `runLogin()` |
+| `continueLogin()` | 计算缺失权限并请求；无缺失时调用 `wifiConnector.connect()`，等 `onAvailable` 再认证 |
+| `requiredWifiPermissions()` | API 33+ 返回 `NEARBY_WIFI_DEVICES`；API 29–32 返回 `ACCESS_FINE_LOCATION` 与 `ACCESS_COARSE_LOCATION`；其他返回 null |
+| `runLogin()` | 在 executor 中保存本次网络（自动连接路径）、调用 `client.login(account, settings, network)`、写历史，回主线程更新状态 |
+| `finishConnectionFailure()` | 系统 Wi-Fi 连接失败时写历史并显示固定文案 |
+| `setBusy()` | 禁用主按钮与账号/网络/设置/记录/Wi-Fi 入口，调整透明度；按钮文案由 `busyText` 决定（连接中/认证中） |
 | `setStatus(title, body, remember)` | 更新标题/说明；`remember=true` 表示这是结果状态；据此设置 `SignalView` 状态和标题颜色 |
 | `showAccount()` | 账号对话框：账号、密码、“显示密码”开关、保存、清除账号；输入长度上限 256 |
+| `showNetwork()` | 认证网络对话框：SSID、开放/WPA2/WPA3 单选、Wi-Fi 密码、显示密码、保存、恢复默认或清除损坏配置 |
 | `showHistory()` | 倒序显示最近 50 条记录（`MM-dd HH:mm:ss`），支持清空 |
 | `showSettings()` | 端口（1–65535，默认 801）与超时（5–60 秒，默认 12），支持恢复默认 |
 | `showPrivacy()` | 固定的隐私与边界说明 |
@@ -248,7 +266,9 @@ boolean success = "当前设备已认证".equals(title) || "学校认证已通�
 
 修改这两个标题文案时，必须同步修改该判断，否则成功状态会失去绿色标题和插图状态。更稳妥的重构方向是改为显式的状态枚举，但这属于功能改动，需单独评估。
 
-线程模型：网络与文件写入在单线程 `executor` 中执行；所有 View 操作通过 `runOnUiThread` 回到主线程。`busy` 防止重复点击，认证期间禁用主按钮与四个主要入口（隐私说明按钮仍可打开）。没有应用层重试循环。
+线程模型：`WifiConnector` 的系统回调固定在主线程 `Handler`；HTTP 与文件写入在单线程 `executor` 中执行；所有 View 操作通过 `runOnUiThread` 回到主线程。`busy` 防止重复点击，认证期间禁用主按钮与五个主要入口（隐私说明按钮仍可打开）。没有应用层重试循环，也不会在后台自动连接或认证。
+
+权限降级：权限被拒绝时，如果已有可用 Wi-Fi，则用当前网络按旧流程认证；否则提示手动连接。API 26–28 不申请新权限，直接走“先手动连接、再一键认证”的路径。
 
 ### 5.2 PortalClient.java
 
@@ -256,7 +276,8 @@ boolean success = "当前设备已认证".equals(title) || "学校认证已通�
 
 Wi-Fi 选择：
 
-- `findWifi()` 先看 `getActiveNetwork()`，若是 Wi-Fi 且不是 VPN 则直接使用；否则遍历 `getAllNetworks()` 找第一个满足条件的 Wi-Fi。
+- `login(account, settings, preferredNetwork)`：若提供 `preferredNetwork`（来自 `WifiConnector.onAvailable()`），直接使用该系统回调返回的 `Network`，保证请求与刚连接的目标网络一致。
+- 未提供时走 `login(account, settings)`：`findWifi()` 先看 `getActiveNetwork()`，若是 Wi-Fi 且不是 VPN 则直接使用；否则遍历 `getAllNetworks()` 找第一个满足条件的 Wi-Fi。
 - 通过 `Network.openConnection(url, Proxy.NO_PROXY)` 绑定到该 Wi-Fi，即使移动数据是默认网络也不会走蜂窝。
 - 没有 Wi-Fi 时直接提示“请先连接 ahu.portal，再点击一键认证。”
 
@@ -410,6 +431,7 @@ Wi-Fi 选择：
 | 文件 | 内容 | AAD |
 |---|---|---|
 | `account.v1.enc` | `{"version":1,"username":"…","password":"…"}` | `account` |
+| `network.v1.enc` | `{"version":1,"ssid":"…","security":0,"passphrase":"…"}` | `network` |
 | `history.v1.enc` | `{"version":1,"entries":[{"timestamp":…,"message":"…"}]}` | `history` |
 
 加密格式：
@@ -420,14 +442,14 @@ MAGIC(4 字节 'C','P','H',0x01) | IV(12 字节) | AES-GCM 密文与 128 位认�
 
 - 算法：`AES/GCM/NoPadding`，密钥 256 位。
 - 密钥：AndroidKeyStore，别名 `com.ahu.portalhelper.local-store.v1`；`setRandomizedEncryptionRequired(true)`；不要求用户认证。
-- 密钥只在没有既有密文文件时创建；若存在密文但密钥丢失，读取会抛错而不是静默重建。
+- 密钥只在没有既有密文文件时创建；若存在任一密文（账号、网络或历史）但密钥丢失，读取会抛错而不是静默重建。
 - 写入使用 `AtomicFile`（`.new` / `.bak`），失败时调用 `failWrite`，不主动清除原数据。
 - 单文件上限 1 MiB；历史最多 50 条，写入时裁剪最旧记录。
-- 账号保存前会先 `readAccount()`：若旧数据损坏，必须显式 `clearAccount()` 才能重写，避免覆盖后无法恢复。
+- 账号与网络配置保存前都会先读取旧值：若旧数据损坏，必须显式清除后才能重写，避免覆盖后无法恢复。
 - 读取时校验：MAGIC、最小长度、`version == 1`、字段类型与长度；损坏统一抛 `IOException`，消息为本地固定文案。
-- `clearAccount()` / `clearHistory()` 删除后会再次检查 `.bak` 与 `.new` 是否残留。
+- `clearAccount()` / `clearNetwork()` / `clearHistory()` 删除后会再次检查 `.bak` 与 `.new` 是否残留。
 
-API：`loadAccount()`、`saveAccount()`、`clearAccount()`、`loadHistory()`（最旧在前）、`addHistory()`、`clearHistory()`。
+API：`loadAccount()`、`saveAccount()`、`clearAccount()`、`loadNetwork()`、`saveNetwork()`、`clearNetwork()`、`loadHistory()`（最旧在前）、`addHistory()`、`clearHistory()`。
 
 ### 5.5 ConnectionSettings.java
 
@@ -472,17 +494,55 @@ API：`loadAccount()`、`saveAccount()`、`clearAccount()`、`loadHistory()`（�
 
 注意：预览包不能用于真实认证；正式发布使用 release APK。
 
+### 5.8 WifiConnector.java 与 NetworkProfile.java
+
+`NetworkProfile` 为纯 Java 配置模型：
+
+- 字段：`ssid`、`security`（`0` 开放 / `1` WPA2 / `2` WPA3）、`passphrase`。
+- SSID 不能为空或纯空白，UTF-8 不超过 32 字节，不能含换行或 NUL。
+- 开放网络忽略密码；WPA2/WPA3 密码须为 8–63 字符。
+- 默认网络：`ahu.portal` + 开放网络。若学校实际使用 WPA2/WPA3，需要用户在“认证网络”中填写密码。
+- `securityLabel()` 只返回固定中文，供界面展示；不重写 `toString()`，避免密码被意外打印。
+
+`WifiConnector` 封装 Android 10+ 的系统 Wi-Fi 连接：
+
+| 行为 | 实现 |
+|---|---|
+| 支持版本 | `Build.VERSION.SDK_INT >= 29`；以下版本由 `MainActivity` 走手动连接 |
+| 系统建议 | `onAvailable` 后调用 `WifiManager.addNetworkSuggestions()`，让系统在认证后把该网络用于设备互联网；`STATUS_NETWORK_SUGGESTIONS_SUCCESS` 或 `DUPLICATE` 视为成功；失败只追加提示，不阻断认证 |
+| 目标过滤 | `WifiNetworkSpecifier.Builder().setSsid(profile.ssid)`；按加密方式调用 `setWpa2Passphrase()` 或 `setWpa3Passphrase()`，开放网络不设密码 |
+| 网络请求 | `NetworkRequest` 添加 `TRANSPORT_WIFI`，移除 `NET_CAPABILITY_INTERNET`（门户在系统验证互联网前可访问），设置 specifier |
+| 执行 | `ConnectivityManager.requestNetwork(request, callback, mainHandler, 60_000)` |
+| 成功 | `onAvailable(Network)` 返回系统网络对象；请求保持注册，直到 Activity 销毁 |
+| 失败 | `onUnavailable()` 或异常 → 固定文案；注销回调 |
+| 生命周期 | `close()` 注销回调；回调中检查 `activeCallback == this`，忽略被新请求或关闭替换的旧回调 |
+| 安全 | 不打印 SSID 密码；不跟随未知网络；捕获 `SecurityException` / `IllegalArgumentException` / `RuntimeException` 并转成本地文案 |
+
+首次连接某个 AP 时 Android 会显示系统连接确认；用户批准后，对同一 AP 的特定请求系统会跳过确认直接连接（官方“绕过用户批准”行为）。这使第二次起的一键认证通常无需再确认；如果用户“忘记”该网络或拒绝，下一次仍需确认。
+
+**为什么还要 Suggestion：** 官方说明 `WifiNetworkSpecifier` 的连接不保证给应用或设备提供互联网，因此连接成功后同时添加 `WifiNetworkSuggestion`；系统可能显示一次“允许保存网络”的确认。用户拒绝时，应用仍完成本次认证，但会在结果里提示“认证可能只对本应用生效”。切换或清除网络时，`MainActivity` 调用 `removeSuggestion(旧配置)`，避免系统继续自动加入旧网络。
+
+**平台限制：** 该 API 只支持 Android 10+，且一次请求只能匹配一个 SSID/凭据组合；不支持企业级 802.1X、隐藏 SSID 扫描发现或后台静默连接。应用不读取当前 SSID，因此界面显示的是“保存的目标网络”，不是系统当前网络名。
+
 ## 6. 认证流程与判定规则
 
 ### 6.1 完整时序
 
 ```text
-用户连接 ahu.portal（系统 Wi-Fi 设置）
-        │
-        ▼
 点击“一键认证”
-        │  无 Wi-Fi → 提示并打开 Wi-Fi 面板
-        ▼
+        │
+        ├─ API 26–28 → 已连 Wi-Fi？是→认证；否→提示手动连接并打开系统设置
+        │
+        └─ API 29+
+             │  缺少附近设备/定位权限 → 系统权限请求 → 拒绝则尝试当前 Wi-Fi
+             ▼
+        WifiConnector.connect(保存的 NetworkProfile)
+             │  首次：系统连接确认；已批准：直接连接
+             ├─ onUnavailable / 超时 → 固定失败提示，不提交账密
+             ▼
+        onAvailable(Network)
+             │  注册系统 Wi-Fi 建议（可选提示）；保存本次网络为默认
+             ▼
 GET http://172.16.253.3/  ── 含 <!--Dr.COMWebLoginID_3.htm--> ──→ 已在线，结束
         │
         ▼
@@ -523,21 +583,26 @@ reportNetworkConnectivity → 写一条历史 → 更新界面
 
 | 条件 | 标题 | 插图状态 | 颜色 |
 |---|---|---|---|
+| 网络配置损坏 | 网络配置需要处理 | 3 需处理 | 琥珀色 |
 | 未保存账号 | 先保存账号 | 0 准备 | 墨色 |
-| 已保存但无 Wi-Fi | 等待校园 Wi-Fi | 0 准备 | 墨色 |
-| 已保存且有 Wi-Fi | 准备就绪 | 0 准备 | 墨色 |
+| 已保存 | 准备就绪 | 0 准备 | 墨色 |
+| 申请权限 / 连接 Wi-Fi | 正在准备网络 / 正在连接 Wi-Fi… | 1 认证中 | 墨色 |
 | 认证中 | 正在认证… | 1 认证中 | 墨色 |
 | 成功（新登录） | 学校认证已通过 | 2 已认证 | 绿色 |
 | 成功（已在线） | 当前设备已认证 | 2 已认证 | 绿色 |
-| 失败/需处理 | 本次认证未完成 等 | 3 需处理 | 琥珀色 |
+| 失败/需处理 | 本次认证未完成 / Wi-Fi 连接未完成 等 | 3 需处理 | 琥珀色 |
 
-`resultShown` 标记用户是否刚看到结果；为 `true` 时 `updateNetwork()` 不会用“准备就绪”覆盖结果。切换账号、重新进入页面等操作会重置。
+`resultShown` 标记用户是否刚看到结果；为 `true` 时 `updateNetwork()` 不会用“准备就绪”覆盖结果。修改账号、网络配置后重置。API 26–28 的“等待校园 Wi-Fi”状态仍然存在。
 
 ### 6.4 典型失败文案
 
 | 文案 | 含义 / 位置 |
 |---|---|
 | 请先连接 ahu.portal，再点击一键认证。 | 没有可用 Wi-Fi（`PortalClient.login`） |
+| 未能连接目标 Wi-Fi。请确认网络在范围内、名称和密码正确，并在系统弹窗中允许连接；Android 10–12 还需开启系统定位。 | `WifiConnector.onUnavailable` / 60 秒超时 |
+| 系统未允许应用连接 Wi-Fi。请授予附近设备或定位权限后重试，也可以在系统 Wi-Fi 设置中手动连接。 | Wi-Fi 请求 `SecurityException` |
+| 网络名称、加密方式或密码不符合系统要求，请检查认证网络设置。 | specifier 构造 `IllegalArgumentException` |
+| 未获得系统 Wi-Fi 连接权限。请手动连接 … 后重试，或授予权限。 | 权限被拒绝且当前没有 Wi-Fi |
 | 当前页面不是预期的校园网认证页，请确认连接 ahu.portal | 首页缺少 `_0` 标记（可能是强制门户劫持或未连接） |
 | 学校在线状态接口响应无法识别，尚未提交账号密码。 | `chkstatus` 返回未知结构 |
 | 手机 IP 未匹配学校认证配置，请确认连接 ahu.portal 后重试 | `ipPageAry` 无命中，或只命中未启用行 |
@@ -549,6 +614,7 @@ reportNetworkConnectivity → 写一条历史 → 更新界面
 | `<phase>超时，认证结果未确认。` | 连接/读取超时 |
 | 无法识别认证结果，请打开学校网页确认 | 登录响应结构变化 |
 | 账号数据无法解密，请在账号设置中处理 | 密钥丢失或密文损坏 |
+| 配置无法解密，请清除后重设 | 网络配置密文损坏 |
 
 ## 7. 本地数据与安全边界
 
@@ -557,21 +623,27 @@ reportNetworkConnectivity → 写一条历史 → 更新界面
 | 数据 | 位置 | 形态 | 是否备份 |
 |---|---|---|---|
 | 账号、密码 | `noBackupFilesDir/account.v1.enc` | AES-256-GCM 密文 | 否 |
+| 认证网络（SSID/加密方式/Wi-Fi 密码） | `noBackupFilesDir/network.v1.enc` | AES-256-GCM 密文，AAD=`network` | 否 |
 | 连接历史（≤50） | `noBackupFilesDir/history.v1.enc` | AES-256-GCM 密文 | 否 |
 | 端口、超时 | `noBackupFilesDir/connection.properties` | 明文属性文件（非敏感） | 否 |
 | 加密密钥 | AndroidKeyStore | 系统托管，不可导出 | 不适用 |
 
-备份策略：`allowBackup=false`；`backup_rules.xml` 与 `data_extraction_rules.xml` 对云备份和设备迁移排除所有域。卸载或清除应用数据后必须重新填写账号。
+备份策略：`allowBackup=false`；`backup_rules.xml` 与 `data_extraction_rules.xml` 对云备份和设备迁移排除所有域。卸载或清除应用数据后必须重新填写账号和网络配置。
 
 ### 7.2 权限
 
-仅三项，均为普通权限：
+| 权限 | 用途 | 类型 |
+|---|---|---|
+| `INTERNET` | 访问学校门户 | 普通 |
+| `ACCESS_NETWORK_STATE` | 查询 Wi-Fi 网络状态 | 普通 |
+| `ACCESS_WIFI_STATE` | 读取 Wi-Fi 状态 | 普通 |
+| `CHANGE_WIFI_STATE` | 发起系统 Wi-Fi 连接请求 | 普通 |
+| `CHANGE_NETWORK_STATE` | `requestNetwork` | 普通 |
+| `ACCESS_FINE_LOCATION`（maxSdkVersion=32） | Android 10–12 系统 Wi-Fi 连接所需的运行时权限 | 危险权限，仅旧版本请求 |
+| `ACCESS_COARSE_LOCATION`（maxSdkVersion=32） | Android 12 同时声明精确/大致定位 | 危险权限，仅旧版本声明 |
+| `NEARBY_WIFI_DEVICES`（neverForLocation） | Android 13+ 连接指定 Wi-Fi | 运行时权限 |
 
-- `INTERNET`
-- `ACCESS_NETWORK_STATE`
-- `ACCESS_WIFI_STATE`
-
-没有定位、存储、通讯录、相机、通知权限；因此无法读取 SSID，需要用户自行确认连接的是 `ahu.portal`。
+应用不扫描周边 Wi-Fi，不读取当前 SSID，不据此推导位置。没有存储、通讯录、相机、通知权限；定位权限通过 `maxSdkVersion=32` 限制，Android 13+ 不会请求或获得定位权限。
 
 ### 7.3 安全不变量（修改代码时必须保持）
 
@@ -580,9 +652,11 @@ reportNetworkConnectivity → 写一条历史 → 更新界面
 3. **不记录凭据。** 不打印请求 URL；`PortalProtocol.loginUrl()` 的结果只作为一次请求使用，不落盘、不写日志。
 4. **不使用 WebView、不保存 Cookie、不执行服务器 JavaScript。** 协议解析是纯文本正则与手写 JSON。
 5. **本地加密不替代传输安全。** 学校接口是 HTTP GET，账密作为查询参数发送；百分号编码不是加密，路径上的设备可能看到。应用不绕过证书校验，也不假装这段链路是安全的。
-6. **失败关闭。** 页面结构、网段、认证方式、IPv6 流程任一未知即停止，不尝试猜测参数。
+6. **失败关闭。** 页面结构、网段、认证方式、IPv6 流程任一未知即停止，不尝试猜测参数；Wi-Fi 连接失败也停止，不向未确认的网络提交账密。
 7. **界面防泄露。** `FLAG_SECURE` 覆盖 Activity 与所有对话框；输入框禁用自动填充与状态保存；API 33+ 关闭最近任务截图。
-8. **最小依赖。** 没有第三方运行时 SDK；`android.useAndroidX=false`。
+8. **Wi-Fi 配置同样敏感。** `NetworkProfile.passphrase` 只进入加密的 `network.v1.enc`，不写日志、不进历史、不在界面回显（显示密码开关除外）；`toString()` 不输出密码。
+9. **连接目标可见。** 只连接用户保存的 SSID，不扫描、不自动加入其他网络；系统连接确认不可绕过（首次）。
+10. **最小依赖。** 没有第三方运行时 SDK；`android.useAndroidX=false`。
 
 ### 7.4 网络与明文流量
 
@@ -594,7 +668,7 @@ reportNetworkConnectivity → 写一条历史 → 更新界面
 
 ### 8.1 离线协议测试
 
-`tests/PortalProtocolTest.java` 是自定义断言的 `main()` 程序，只编译 `PortalProtocol.java`，不依赖 Android SDK，不访问网络。当前共 **117 项断言**。
+`tests/PortalProtocolTest.java` 是自定义断言的 `main()` 程序，只编译 `PortalProtocol.java`，不依赖 Android SDK，不访问网络。当前共 **117 项断言**。`tests/NetworkProfileTest.java` 单独覆盖认证网络配置，共 **20 项断言**；`tools/test.ps1` 会依次运行两个测试，合计 137 项。
 
 覆盖范围：
 
@@ -608,12 +682,14 @@ reportNetworkConnectivity → 写一条历史 → 更新界面
 - `ret_code=2` 的在线语义、其他错误码、错误文本不回显、错误码边界。
 - 状态接口的 MAC 归一化、占位 MAC、未知结构、嵌套/重复字段。
 - 异常消息只含本地文案。
+- 网络配置：默认 SSID、开放网络丢弃密码、SSID 字节长度、空/空白/换行/超长 SSID、未知加密方式、WPA2/WPA3 密码长度边界。
 
 运行方式见 2.1；也可手工执行：
 
 ```powershell
-javac -encoding UTF-8 -d build/protocol-tests app/src/main/java/com/ahu/portalhelper/PortalProtocol.java tests/PortalProtocolTest.java
+javac -encoding UTF-8 -d build/protocol-tests app/src/main/java/com/ahu/portalhelper/PortalProtocol.java app/src/main/java/com/ahu/portalhelper/NetworkProfile.java tests/PortalProtocolTest.java tests/NetworkProfileTest.java
 java -cp build/protocol-tests PortalProtocolTest
+java -cp build/protocol-tests NetworkProfileTest
 ```
 
 ### 8.2 构建与 lint
@@ -622,7 +698,7 @@ java -cp build/protocol-tests PortalProtocolTest
 
 - `lint { abortOnError true; checkReleaseBuilds true }`，lint 问题会阻断构建。
 - release 不启用 `minifyEnabled`、`debuggable=false`。
-- 0.2.0 的验证结果：`BUILD SUCCESSFUL`、`No issues found.`，详见 `docs/VERIFICATION.md`。
+- 0.3.0 的验证结果：`BUILD SUCCESSFUL`、`No issues found.`；离线测试 137 项通过。详见 `docs/VERIFICATION.md`。
 
 ### 8.3 界面预览
 
@@ -637,12 +713,11 @@ java -cp build/protocol-tests PortalProtocolTest
 
 ### 8.4 真机与发布验证
 
-`docs/VERIFICATION.md` 记录每次发布的构建、lint、签名、权限、真机范围。当前已确认：
+`docs/VERIFICATION.md` 记录每次发布的构建、lint、签名、权限、真机范围。当前 0.3.0 已完成构建、lint 与权限核对，真机部分待验证：
 
-- 小米 15 Ultra / Android 15 覆盖安装成功。
-- 用户确认账号可保存、重复点击显示“当前设备已认证”。
-- 准备/成功/失败界面预览无重叠。
-- 待验证：离开校园后重连、其他机型、错误密码提示、账号修改/清除、记录清空。
+- 0.2.0 曾确认小米 15 Ultra / Android 15 覆盖安装成功、账号可保存、重复点击显示“当前设备已认证”。
+- 0.3.0 待验证：覆盖安装、首次系统 Wi-Fi 权限与连接确认、第二次免确认、离开后回连一键认证、WPA2 网络、权限拒绝降级。
+- 界面预览（0.2.0）准备/成功/失败无重叠；0.3.0 新增认证网络卡片后需重新渲染检查。
 
 真机验证时不要导出账密、完整请求 URL 或包含凭据的抓包；只反馈界面固定文案。
 
@@ -697,18 +772,23 @@ java -cp build/protocol-tests PortalProtocolTest
 - 所有界面在 `MainActivity.buildScreen()` 中以代码构建；`res/values/strings.xml` 只有 `app_name`，其余文案硬编码在 Java 中。若要国际化，需要先把文案抽取到资源，这是一次独立重构。
 - 保持 `FLAG_SECURE`、输入框禁用自动填充/保存、对话框同样加 `FLAG_SECURE`。
 - 修改 `setStatus` 的成功标题时同步修改其字符串判断（见 5.1）。
+- 认证网络对话框包含 SSID、加密方式单选、密码与显示开关；“恢复默认”只改输入框，需保存才生效；损坏配置只能先清除再保存。
 - 新增图标：在 `UiIcon` 的 `switch` 中增加分支，保持 24×24 坐标系与线宽。
 - 新增插图状态：同步 `SignalView.setState` 的 0–3 约定与 `setStatus` 的映射。
 - 大字/窄屏适配：用 `fontScale > 1.3` 或 `screenWidthDp < 360` 的现有分支验证；用 `capture-preview.ps1` 或真机检查重叠。
 - 新增可点击卡片时设置 `setFocusable(true)` 与 `contentDescription`，保证无障碍可聚焦。
+- 新增入口时记得加入 `setBusy()` 的禁用列表，避免认证中并发修改配置。
 
-### 10.3 修改本地存储
+### 10.3 修改自动连接与本地存储
 
+- `WifiConnector` 的请求超时为 60 秒；回调在主线程。若调整，需同时检查 `onUnavailable` 与 Activity 销毁后的回调抑制。
+- `WifiNetworkSpecifier` 的安全类型必须与真实网络一致；开放网络不要设置密码，WPA2/WPA3 不要混用。
+- 不要改为后台静默连接或定时认证；Android 10+ 的首次连接确认由系统控制，无法绕过。
 - 修改 JSON 结构时必须提升 `version` 并实现迁移；当前读取只接受 `version == 1`。
-- 保持 AAD 与文件用途绑定（`account` / `history`），不要复用同一 AAD。
+- 保持 AAD 与文件用途绑定（`account` / `network` / `history`），不要复用同一 AAD。
 - 不要把明文写入 `SharedPreferences`、普通文件或日志。
 - 保持 `AtomicFile` 写入与失败回滚；不要静默删除无法解密的数据。
-- 历史记录只存固定结果文案，禁止写入账号、URL、服务器原文。
+- 历史记录只存固定结果文案，禁止写入账号、Wi-Fi 密码、URL、服务器原文。
 - 如需扩大历史上限，同时调整 `HISTORY_LIMIT` 与读取时的数量校验。
 
 ### 10.4 发版清单
@@ -717,12 +797,12 @@ java -cp build/protocol-tests PortalProtocolTest
 
 | 位置 | 当前值 |
 |---|---|
-| `app/build.gradle` `versionCode` | 4 |
-| `app/build.gradle` `versionName` | `0.2.0` |
-| `MainActivity` 底部按钮文案 | `v0.2.0` |
-| `README.md` | 多处 `0.2.0`、APK 文件名 |
+| `app/build.gradle` `versionCode` | 5 |
+| `app/build.gradle` `versionName` | `0.3.0` |
+| `MainActivity` 底部按钮文案 | `v0.3.0` |
+| `README.md` | 版本说明、APK 文件名、隐私清单 |
 | `docs/VERIFICATION.md` | 标题与版本说明 |
-| `docs/ARCHITECTURE.md` | 文首版本标注 |
+| `docs/ARCHITECTURE.md` | 文首版本标注与版本表 |
 | `tools/package.py` | 自动读取 `versionName`，无需手改 |
 
 步骤：
@@ -733,7 +813,7 @@ java -cp build/protocol-tests PortalProtocolTest
 4. `apksigner verify`、`zipalign -c` 校验。
 5. `python tools/package.py` 生成 dist 与 SHA256SUMS。
 6. 真机覆盖安装，按 8.4 检查。
-7. 提交并打标签（如 `v0.2.0`），不要提交 `.signing/`、`.tools/`、`.research/`、`dist/`。
+7. 提交并打标签（如 `v0.3.0`），不要提交 `.signing/`、`.tools/`、`.research/`、`dist/`。
 
 签名密钥与口令必须单独备份；丢失后无法覆盖安装旧版本。
 
@@ -741,7 +821,10 @@ java -cp build/protocol-tests PortalProtocolTest
 
 | 症状 | 可能原因 | 处理 |
 |---|---|---|
-| 一直提示“请先连接 ahu.portal” | 未连 Wi-Fi、只连了移动数据、Wi-Fi 被识别为 VPN | 检查系统 Wi-Fi；关闭 VPN |
+| 点认证后一直停在“正在连接 Wi-Fi…” | 目标网络不在范围、密码/加密方式不符、系统弹窗被忽略 | 检查 SSID 与加密方式；确认 Wi-Fi 已开启；60 秒超时后重试 |
+| “系统未允许应用连接 Wi-Fi” | 拒绝附近设备/定位权限，或系统策略限制 | 在系统应用权限中授予附近设备（Android 13+）或定位（Android 10–12） |
+| “未能连接目标 Wi-Fi” | 密码错误、开放/WPA2 选错、AP 拒绝 | 修改认证网络；用系统 Wi-Fi 设置手动验证同一密码 |
+| 一直提示“请先连接 ahu.portal” | 未获得 Wi-Fi、只连了移动数据、Wi-Fi 被识别为 VPN | 检查系统 Wi-Fi；关闭 VPN |
 | “当前页面不是预期的校园网认证页” | 未连校园网、门户劫持、学校改版 | 用浏览器打开 `http://172.16.253.3/` 对比 |
 | “手机 IP 未匹配学校认证配置” | 新网段未在 `ipPageAry` 启用、IP 变化 | 核对 `config.js` 与当前 IP |
 | “学校认证配置已变化” | `pageSetting` 不再是 2 | 重新核对协议，勿强行放行 |
@@ -749,13 +832,14 @@ java -cp build/protocol-tests PortalProtocolTest
 | “学校已启用新的 IPv6 认证流程” | `eportalv6 != 0` | 需要新增 IPv6 适配 |
 | “认证地址发生跳转” | 强制门户劫持或 DNS 干扰 | 检查 Wi-Fi，勿跟随跳转 |
 | “账号数据无法解密” | Keystore 密钥丢失、系统迁移、密文损坏 | 账号设置中清除后重填；仍失败则清除应用数据 |
+| “网络配置需要处理” | `network.v1.enc` 损坏或密钥不匹配 | 认证网络卡片中清除配置后重设 |
 | 认证成功但网页打不开 | 学校仅确认门户登录，外网/DNS 仍可能异常 | 用浏览器验证；不是应用能保证的范围 |
 | 构建报 `JAVA_HOME` 错误 | 未安装 JDK 17 或 `.tools/jdk` 缺失 | 安装 JDK 17 或运行 `.tools/setup_toolchain.py` |
 | release 未签名 | `.signing/release.properties` 缺失 | 恢复签名材料或改用 debug |
 
 ### 10.6 Git 工作流约定
 
-- `main`：0.2.0 原始基线，只保留可发布的稳定状态。
+- `main`：0.2.0 原始基线，只保留可发布的稳定状态；0.3.0 的改动位于 `dev`，验证通过后再合并。
 - `dev`：日常开发分支；功能与文档改动先在此提交。
 - 提交信息建议使用 `type: 简述`（如 `fix: 修正状态接口 MAC 补全`、`docs: 补充模块说明`）。
 - 不要提交 `.tools/`、`.signing/`、`.research/`、`dist/`、`local.properties`；`.gitignore` 已覆盖，新增本地目录时先确认。
@@ -770,7 +854,10 @@ java -cp build/protocol-tests PortalProtocolTest
 - 仅支持认证方式 `1` 与 `8`；不支持验证码、AC 查询参数、Aruba 其他变体。
 - 学校接口为 HTTP GET，账密在查询参数中传输；这是校方协议限制，应用无法在本地修复。
 - 服务器地址硬编码，换校区或换门户需要改代码。
-- 不读取 SSID，无法自动确认当前 Wi-Fi 是否为 `ahu.portal`。
+- 自动连接仅 Android 10+；Android 8/9 仍需手动连接。Android 首次连接某 AP 必须由系统确认，无法完全静默。
+- 自动连接只支持开放网络与 WPA2/WPA3 个人版，不支持企业级 802.1X、隐藏 SSID、WEP/WAPI。
+- 应用不读取当前 SSID；界面显示的是保存的目标网络，实际是否已连接以系统状态为准。
+- `WifiNetworkSpecifier` 建立的连接是应用请求连接，注销回调或进程退出后由系统决定是否保留；认证完成后的外网可用性仍取决于学校网关与系统网络策略。
 
 功能与工程：
 
@@ -781,9 +868,9 @@ java -cp build/protocol-tests PortalProtocolTest
 - 版本号在多处手工维护，容易遗漏。
 - `setStatus` 依赖标题字符串判断成功状态，属于已知耦合。
 - debug 预览包不能认证；release 签名材料不在仓库中。
-- 未验证其他厂商/系统版本的 Wi-Fi 绑定与后台限制差异。
+- 未验证其他厂商/系统版本的 Wi-Fi 绑定、系统弹窗与后台限制差异。
 
-真机待验证项：离开校园后重连再认证、错误账密提示、修改/清除账号、查看/清空记录、其他机型兼容性、窄屏与大字号逐档实测。
+真机待验证项：0.3.0 覆盖安装、首次权限与连接确认、第二次免确认、WPA2 网络、离开校园后重连再认证、错误账密提示、修改/清除账号与网络、查看/清空记录、其他机型兼容性、窄屏与大字号逐档实测。
 
 ## 12. 术语表
 
@@ -819,6 +906,9 @@ java -cp build/protocol-tests PortalProtocolTest
 | 超时范围 | 5–60 秒 | `ConnectionSettings` |
 | 单次响应上限 | 1 MiB | `PortalClient.get()` |
 | 解析输入上限 | 512K 字符 | `PortalProtocol.MAX_INPUT` |
+| 默认认证网络 | `ahu.portal` / 开放网络 | `NetworkProfile.defaultCampus()` |
+| Wi-Fi 连接超时 | 60 秒 | `WifiConnector.CONNECT_TIMEOUT_MS` |
+| 支持自动连接的系统 | Android 10+（API 29） | `WifiConnector.isSupported()` |
 | 历史上限 | 50 条 | `LocalStore.HISTORY_LIMIT` |
 | 单文件上限 | 1 MiB | `LocalStore.MAX_FILE_BYTES` |
 | IV 长度 | 12 字节 | `LocalStore.IV_LENGTH` |
@@ -831,6 +921,8 @@ java -cp build/protocol-tests PortalProtocolTest
 | 文件 | 职责 | 修改频率 |
 |---|---|---|
 | `MainActivity.java` | 界面、交互、状态机、对话框 | 高 |
+| `WifiConnector.java` | 系统 Wi-Fi 连接请求与回调 | 中 |
+| `NetworkProfile.java` | 认证网络配置模型与校验 | 中 |
 | `PortalProtocol.java` | 门户解析、URL、结果判定 | 学校改版时 |
 | `PortalClient.java` | Wi-Fi 绑定、HTTP、超时、取消 | 低 |
 | `LocalStore.java` | 加密存储、历史裁剪 | 低 |
@@ -841,6 +933,7 @@ java -cp build/protocol-tests PortalProtocolTest
 | `AndroidManifest.xml` | 权限、备份、明文策略 | 低（谨慎） |
 | `app/build.gradle` | 版本、签名、lint | 每次发版 |
 | `tests/PortalProtocolTest.java` | 协议回归测试 | 每次协议改动 |
+| `tests/NetworkProfileTest.java` | 网络配置校验测试 | 网络配置改动 |
 | `tools/*.ps1`、`tools/package.py` | 构建、测试、预览、打包 | 低 |
 | `docs/portal-protocol.md` | 协议证据与边界 | 协议改动时 |
 | `docs/VERIFICATION.md` | 发布验证记录 | 每次发版 |

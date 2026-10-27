@@ -1,14 +1,17 @@
 package com.ahu.portalhelper;
 
+import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.RippleDrawable;
+import android.net.Network;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
@@ -21,6 +24,8 @@ import android.view.inputmethod.InputMethodManager;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.RadioButton;
+import android.widget.RadioGroup;
 import android.widget.ScrollView;
 import android.widget.Switch;
 import android.widget.TextView;
@@ -34,6 +39,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public final class MainActivity extends Activity {
+    private static final int REQUEST_WIFI_CONNECT = 41;
     private static final int INK = Color.rgb(32, 36, 60);
     private static final int GREEN = Color.rgb(79, 70, 229);
     private static final int MUTED = Color.rgb(106, 113, 134);
@@ -44,13 +50,20 @@ public final class MainActivity extends Activity {
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private LocalStore store;
     private PortalClient client;
-    private TextView statusTitle, statusBody, accountSummary, networkBadge;
+    private WifiConnector wifiConnector;
+    private TextView statusTitle, statusBody, accountSummary, networkSummary, networkBadge, networkTarget;
     private Button loginButton;
-    private View accountButton, settingsButton, historyButton, wifiButton;
+    private View accountButton, networkButton, settingsButton, historyButton, wifiButton;
     private SignalView signalView;
+    private NetworkProfile networkProfile;
+    private boolean networkProfileUnreadable;
     private boolean busy;
     private boolean accountSaved;
     private boolean resultShown;
+    private String busyText = "正在认证…";
+    private LocalStore.Account pendingAccount;
+    private ConnectionSettings pendingSettings;
+    private NetworkProfile pendingProfile;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -61,7 +74,9 @@ public final class MainActivity extends Activity {
         if (Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(false);
         store = new LocalStore(this);
         client = new PortalClient(this);
+        wifiConnector = new WifiConnector(this);
         buildScreen();
+        refreshNetworkProfile();
         refreshAccount();
     }
 
@@ -107,7 +122,7 @@ public final class MainActivity extends Activity {
         add(page, brand, 0);
 
         add(page, label("回到校园，轻点即连", 24, INK, true), 28);
-        add(page, label("连接 ahu.portal，剩下的交给我们。", 13, MUTED, false), 6);
+        add(page, label("连接校园 Wi-Fi，剩下的交给我们。", 13, MUTED, false), 6);
 
         LinearLayout connection = card(Color.WHITE);
         LinearLayout connectionTop = row();
@@ -119,14 +134,14 @@ public final class MainActivity extends Activity {
         networkBadge.setPadding(dp(10), dp(6), dp(10), dp(6));
         networkBadge.setBackground(shape(BG, 20));
         connectionTop.addView(networkBadge);
-        TextView target = label("ahu.portal", 12, MUTED, false);
-        target.setGravity(roomyText ? Gravity.START : Gravity.END);
-        target.setSingleLine(true);
-        target.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        networkTarget = label("ahu.portal", 12, MUTED, false);
+        networkTarget.setGravity(roomyText ? Gravity.START : Gravity.END);
+        networkTarget.setSingleLine(true);
+        networkTarget.setEllipsize(android.text.TextUtils.TruncateAt.END);
         LinearLayout.LayoutParams targetParams = new LinearLayout.LayoutParams(roomyText ? -1 : 0,
                 -2, roomyText ? 0 : 1);
         if (roomyText) targetParams.topMargin = dp(8);
-        connectionTop.addView(target, targetParams);
+        connectionTop.addView(networkTarget, targetParams);
         add(connection, connectionTop, 0);
         signalView = new SignalView(this);
         LinearLayout.LayoutParams signalParams = new LinearLayout.LayoutParams(-1, dp(116));
@@ -146,7 +161,7 @@ public final class MainActivity extends Activity {
         loginButton.setMinHeight(dp(56));
         loginButton.setOnClickListener(view -> startLogin());
         add(connection, loginButton, 18);
-        Button wifiAction = button("切换 / 连接 Wi-Fi  ›", false);
+        Button wifiAction = button("系统 Wi-Fi 设置  ›", false);
         wifiAction.setTextSize(12);
         wifiAction.setTextColor(MUTED);
         wifiAction.setBackground(ripple(Color.TRANSPARENT, 14));
@@ -173,6 +188,23 @@ public final class MainActivity extends Activity {
         accountButton.setOnClickListener(view -> showAccount());
         add(page, accountCard, 14);
 
+        LinearLayout networkCard = row();
+        networkCard.setPadding(dp(16), dp(17), dp(16), dp(17));
+        networkCard.setBackground(ripple(Color.WHITE, 22));
+        networkCard.addView(iconTile("wifi"), new LinearLayout.LayoutParams(dp(42), dp(42)));
+        LinearLayout networkText = column();
+        add(networkText, label("认证网络", 14, INK, true), 0);
+        networkSummary = label("ahu.portal  ·  开放网络", 12, MUTED, false);
+        add(networkText, networkSummary, 5);
+        LinearLayout.LayoutParams networkParams = new LinearLayout.LayoutParams(0, -2, 1);
+        networkParams.setMarginStart(dp(12));
+        networkCard.addView(networkText, networkParams);
+        networkCard.addView(new UiIcon(this, "arrow", MUTED), new LinearLayout.LayoutParams(dp(18), dp(18)));
+        networkButton = networkCard;
+        networkButton.setFocusable(true);
+        networkButton.setOnClickListener(view -> showNetwork());
+        add(page, networkCard, 12);
+
         LinearLayout actions = row();
         if (roomyText) actions.setOrientation(LinearLayout.VERTICAL);
         actions.setBaselineAligned(false);
@@ -193,7 +225,7 @@ public final class MainActivity extends Activity {
         TextView privacy = label("本机加密保存  ·  仅向学校认证", 11, MUTED, false);
         privacy.setGravity(Gravity.CENTER);
         add(page, privacy, 22);
-        Button about = button("隐私与使用说明   ·   v0.2.0", false);
+        Button about = button("隐私与使用说明   ·   v0.3.0", false);
         about.setTextSize(11);
         about.setTextColor(MUTED);
         about.setBackground(ripple(Color.TRANSPARENT, 12));
@@ -223,13 +255,24 @@ public final class MainActivity extends Activity {
 
     private void updateNetwork() {
         boolean wifi = client.findWifi() != null;
-        networkBadge.setText(wifi ? "●  Wi-Fi 已连接" : "○  等待 Wi-Fi");
+        boolean autoConnect = WifiConnector.isSupported();
+        networkBadge.setText(wifi ? "●  Wi-Fi 已连接" : autoConnect ? "○  将自动连接" : "○  等待 Wi-Fi");
         networkBadge.setTextColor(wifi ? SUCCESS : MUTED);
         networkBadge.setBackground(shape(wifi ? Color.rgb(233, 247, 241) : BG, 20));
         if (!resultShown && !busy) {
-            if (!accountSaved) setStatus("先保存账号", "只需填写一次，下次连接校园 Wi-Fi 后直接点击认证。", false);
-            else if (!wifi) setStatus("等待校园 Wi-Fi", "请先在系统设置中连接 ahu.portal。", false);
-            else setStatus("准备就绪", "请确认当前连接的是 ahu.portal，然后点击下方按钮。", false);
+            if (networkProfileUnreadable) {
+                setStatus("网络配置需要处理", "原配置已保留。请在认证网络中清除后重新设置。", true);
+            } else if (!accountSaved) {
+                setStatus("先保存账号", "只需填写一次，之后点击一键认证即可连接网络并登录。", false);
+            } else if (!autoConnect) {
+                setStatus(wifi ? "准备就绪" : "等待校园 Wi-Fi",
+                        wifi ? "已连接 Wi-Fi，点击下方按钮完成认证；如需换网请用系统设置。"
+                                : "此系统版本不支持应用内自动连接，请先连接 "
+                                        + networkProfile.ssid + "，再点击一键认证。", false);
+            } else {
+                setStatus("准备就绪", "将自动连接 " + networkProfile.ssid
+                        + " 并完成认证；首次连接需允许系统弹窗。", false);
+            }
         }
         loginButton.setText(accountSaved ? "一键认证" : "填写账号，开始使用");
     }
@@ -237,6 +280,7 @@ public final class MainActivity extends Activity {
     private void startLogin() {
         if (busy) return;
         if (!accountSaved) { showAccount(); return; }
+        if (networkProfileUnreadable) { showNetwork(); return; }
         final LocalStore.Account account;
         final ConnectionSettings settings;
         try {
@@ -247,19 +291,144 @@ public final class MainActivity extends Activity {
             return;
         }
         if (account == null) { showAccount(); return; }
-        if (client.findWifi() == null) {
-            setStatus("还没有连接 Wi-Fi", "请先连接 ahu.portal，再进行认证。", true);
-            openWifi();
+        if (!WifiConnector.isSupported()) {
+            Network wifi = client.findWifi();
+            if (wifi == null) {
+                setStatus("还没有连接 Wi-Fi", "此系统版本不支持应用内自动连接。请先连接 "
+                        + networkProfile.ssid + "，再进行认证。", true);
+                openWifi();
+                return;
+            }
+            busyText = "正在认证…";
+            setBusy(true);
+            runLogin(account, settings, wifi, null, false, true);
             return;
         }
+        busyText = "正在连接…";
         setBusy(true);
-        setStatus("正在认证…", "正在通过 Wi-Fi 联系学校服务器，请稍候。", false);
+        continueLogin(account, settings, networkProfile);
+    }
+
+    private void continueLogin(LocalStore.Account account, ConnectionSettings settings, NetworkProfile profile) {
+        String[] missingPermissions = requiredWifiPermissions();
+        if (missingPermissions != null) {
+            pendingAccount = account;
+            pendingSettings = settings;
+            pendingProfile = profile;
+            setStatus("正在准备网络", "请允许系统弹出的 Wi-Fi 连接权限，用于连接 " + profile.ssid + "。", false);
+            requestPermissions(missingPermissions, REQUEST_WIFI_CONNECT);
+            return;
+        }
+        setStatus("正在连接 Wi-Fi…", "目标：" + profile.ssid
+                + "。如系统弹出连接确认，请选择该网络。", false);
+        wifiConnector.connect(profile, new WifiConnector.Callback() {
+            @Override public void onAvailable(Network network, boolean suggestionReady) {
+                if (isDestroyed() || isFinishing()) return;
+                runOnUiThread(() -> {
+                    if (isDestroyed() || isFinishing() || !busy) return;
+                    busyText = "正在认证…";
+                    loginButton.setText(busyText);
+                    runLogin(account, settings, network, profile, true, suggestionReady);
+                });
+            }
+
+            @Override public void onFailure(String message) {
+                if (isDestroyed() || isFinishing()) return;
+                runOnUiThread(() -> {
+                    if (isDestroyed() || isFinishing() || !busy) return;
+                    finishConnectionFailure(message);
+                });
+            }
+        });
+    }
+
+    /** Returns the runtime permissions still missing for a system Wi-Fi request, or null. */
+    private String[] requiredWifiPermissions() {
+        if (Build.VERSION.SDK_INT >= 33) {
+            return checkSelfPermission(Manifest.permission.NEARBY_WIFI_DEVICES)
+                    == PackageManager.PERMISSION_GRANTED
+                    ? null : new String[] {Manifest.permission.NEARBY_WIFI_DEVICES};
+        }
+        if (Build.VERSION.SDK_INT >= 29) {
+            if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)
+                    == PackageManager.PERMISSION_GRANTED) return null;
+            // Android 12 offers an approximate-only choice; the system Wi-Fi request needs precise.
+            return new String[] {Manifest.permission.ACCESS_FINE_LOCATION,
+                    Manifest.permission.ACCESS_COARSE_LOCATION};
+        }
+        return null;
+    }
+
+    @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(requestCode, permissions, results);
+        if (requestCode != REQUEST_WIFI_CONNECT) return;
+        final LocalStore.Account account = pendingAccount;
+        final ConnectionSettings settings = pendingSettings;
+        final NetworkProfile profile = pendingProfile;
+        pendingAccount = null;
+        pendingSettings = null;
+        pendingProfile = null;
+        if (account == null || settings == null || profile == null) return;
+        String required = Build.VERSION.SDK_INT >= 33
+                ? Manifest.permission.NEARBY_WIFI_DEVICES : Manifest.permission.ACCESS_FINE_LOCATION;
+        if (permissionGranted(permissions, results, required)) {
+            continueLogin(account, settings, profile);
+            return;
+        }
+        // Keep the original manual flow usable when the user declines auto connect.
+        Network wifi = client.findWifi();
+        if (wifi != null) {
+            toast("未授予自动连接权限，将使用当前已连接的 Wi-Fi 认证。");
+            busyText = "正在认证…";
+            loginButton.setText(busyText);
+            runLogin(account, settings, wifi, null, false, true);
+            return;
+        }
+        setBusy(false);
+        setStatus("无法自动连接", "未获得系统 Wi-Fi 连接权限。请手动连接 " + profile.ssid
+                + " 后重试，或在系统设置中授予权限。", true);
+    }
+
+    private boolean permissionGranted(String[] permissions, int[] results, String name) {
+        for (int index = 0; index < permissions.length && index < results.length; index++) {
+            if (name.equals(permissions[index])) return results[index] == PackageManager.PERMISSION_GRANTED;
+        }
+        return false;
+    }
+
+    private void finishConnectionFailure(String message) {
+        executor.execute(() -> {
+            boolean historySaved = true;
+            try { store.addHistory(message); }
+            catch (IOException error) { historySaved = false; }
+            final String resultMessage = message + (historySaved ? "" : "\n本地记录保存失败，原记录未覆盖。");
+            runOnUiThread(() -> {
+                if (isDestroyed() || isFinishing()) return;
+                setBusy(false);
+                setStatus("Wi-Fi 连接未完成", resultMessage, true);
+            });
+        });
+    }
+
+    private void runLogin(LocalStore.Account account, ConnectionSettings settings, Network wifi,
+                          NetworkProfile profile, boolean rememberNetwork, boolean suggestionReady) {
+        if (profile != null) {
+            setStatus("正在认证…", "已连接 " + profile.ssid + "，正在通过 Wi-Fi 联系学校服务器，请稍候。", false);
+        } else {
+            setStatus("正在认证…", "正在通过 Wi-Fi 联系学校服务器，请稍候。", false);
+        }
         executor.execute(() -> {
             boolean success = false;
             boolean alreadyOnline = false;
+            boolean networkSaved = true;
             String message;
+            if (rememberNetwork && profile != null) {
+                // Record the connected network as the default for the next one-tap login.
+                try { store.saveNetwork(profile); }
+                catch (IOException error) { networkSaved = false; }
+            }
             try {
-                PortalProtocol.Result result = client.login(account, settings);
+                PortalProtocol.Result result = client.login(account, settings, wifi);
                 message = result.message;
                 alreadyOnline = result.alreadyOnline;
                 success = true;
@@ -267,16 +436,29 @@ public final class MainActivity extends Activity {
                 message = error.getMessage();
             } catch (Exception error) {
                 // Never display/log raw networking exceptions: a GET URL may contain a password.
-                message = "连接未完成。请确认已连接 ahu.portal，或稍后使用网页登录。";
+                message = "连接未完成。请确认已连接 " + (profile != null ? profile.ssid : "校园 Wi-Fi")
+                        + "，或稍后使用网页登录。";
             }
             boolean historySaved = true;
             try { store.addHistory(message); }
             catch (IOException error) { historySaved = false; }
-            final String resultMessage = message + (historySaved ? "" : "\n本地记录保存失败，原记录未覆盖。");
+            StringBuilder builder = new StringBuilder(message);
+            if (!suggestionReady) builder.append("\n系统未允许保存此 Wi-Fi 供其他应用使用，"
+                    + "认证可能只对本应用生效；可在系统 Wi-Fi 设置中连接一次。");
+            if (!networkSaved) builder.append("\n上次网络保存失败，下次可能无法自动连接。");
+            if (!historySaved) builder.append("\n本地记录保存失败，原记录未覆盖。");
+            final String resultMessage = builder.toString();
             final boolean resultSuccess = success;
             final boolean resultAlreadyOnline = alreadyOnline;
+            final NetworkProfile usedProfile = profile;
+            final boolean profileSaved = networkSaved;
             runOnUiThread(() -> {
                 if (isDestroyed() || isFinishing()) return;
+                if (usedProfile != null && profileSaved) {
+                    networkProfile = usedProfile;
+                    networkProfileUnreadable = false;
+                    updateNetworkProfileViews();
+                }
                 setBusy(false);
                 setStatus(resultSuccess ? (resultAlreadyOnline ? "当前设备已认证" : "学校认证已通过")
                         : "本次认证未完成", resultMessage, true);
@@ -288,14 +470,16 @@ public final class MainActivity extends Activity {
         busy = value;
         loginButton.setEnabled(!value);
         accountButton.setEnabled(!value);
+        networkButton.setEnabled(!value);
         settingsButton.setEnabled(!value);
         historyButton.setEnabled(!value);
         wifiButton.setEnabled(!value);
         loginButton.setAlpha(value ? 0.65f : 1f);
-        for (View action : new View[] {accountButton, settingsButton, historyButton, wifiButton}) {
+        for (View action : new View[] {accountButton, networkButton, settingsButton, historyButton, wifiButton}) {
             action.setAlpha(value ? 0.45f : 1f);
         }
-        loginButton.setText(value ? "正在认证…" : "一键认证");
+        if (value) loginButton.setText(busyText);
+        else loginButton.setText(accountSaved ? "一键认证" : "填写账号，开始使用");
     }
 
     private void setStatus(String title, String body, boolean remember) {
@@ -306,6 +490,153 @@ public final class MainActivity extends Activity {
         int visualState = busy ? 1 : success ? 2 : remember ? 3 : 0;
         signalView.setState(visualState);
         statusTitle.setTextColor(success ? SUCCESS : visualState == 3 ? WARNING : INK);
+    }
+
+    private void refreshNetworkProfile() {
+        try {
+            NetworkProfile saved = store.loadNetwork();
+            networkProfile = saved != null ? saved : NetworkProfile.defaultCampus();
+            networkProfileUnreadable = false;
+        } catch (IOException error) {
+            networkProfile = NetworkProfile.defaultCampus();
+            networkProfileUnreadable = true;
+        }
+        updateNetworkProfileViews();
+        updateNetwork();
+    }
+
+    private void updateNetworkProfileViews() {
+        if (networkTarget != null) networkTarget.setText(networkProfile.ssid);
+        if (networkSummary != null) {
+            networkSummary.setText(networkProfileUnreadable ? "配置无法解密，请清除后重设"
+                    : networkProfile.ssid + "  ·  " + networkProfile.securityLabel());
+            networkSummary.setTextColor(networkProfileUnreadable ? WARNING : MUTED);
+        }
+        if (networkButton != null) networkButton.setContentDescription(
+                networkProfileUnreadable ? "认证网络，原配置无法读取，点按清除后重新设置"
+                        : "认证网络，当前目标 " + networkProfile.ssid + "，点按修改");
+    }
+
+    @android.annotation.SuppressLint("SetTextI18n")
+    private void showNetwork() {
+        final boolean unreadable = networkProfileUnreadable;
+        LinearLayout fields = dialogContent();
+        add(fields, label(unreadable ? "已有网络配置无法解密，请先清除再重新填写。"
+                        : "一键认证会先连接此 Wi-Fi，再向学校认证。仅支持开放网络和 WPA2/WPA3 个人版。",
+                14, MUTED, false), 0);
+        final EditText ssid = input("Wi-Fi 名称（SSID）", false);
+        ssid.setText(networkProfile.ssid);
+        add(fields, label("Wi-Fi 名称", 12, MUTED, false), 18);
+        add(fields, ssid, 4);
+        final EditText passphrase = input("Wi-Fi 密码（开放网络留空）", true);
+        add(fields, label("加密方式", 12, MUTED, false), 14);
+        final RadioGroup security = new RadioGroup(this);
+        security.setOrientation(RadioGroup.VERTICAL);
+        final RadioButton open = radio("开放网络（无密码）");
+        final RadioButton wpa2 = radio("WPA2 个人版");
+        final RadioButton wpa3 = radio("WPA3 个人版");
+        open.setId(NetworkProfile.SECURITY_OPEN);
+        wpa2.setId(NetworkProfile.SECURITY_WPA2);
+        wpa3.setId(NetworkProfile.SECURITY_WPA3);
+        security.addView(open);
+        security.addView(wpa2);
+        security.addView(wpa3);
+        security.check(networkProfile.security);
+        add(fields, security, 10);
+        add(fields, label("Wi-Fi 密码", 12, MUTED, false), 4);
+        if (networkProfile.security != NetworkProfile.SECURITY_OPEN) {
+            passphrase.setText(networkProfile.passphrase);
+        }
+        add(fields, passphrase, 4);
+        final Switch show = new Switch(this);
+        show.setText("显示 Wi-Fi 密码");
+        show.setTextColor(MUTED);
+        show.setTextSize(13);
+        show.setPadding(0, dp(6), 0, dp(6));
+        show.setMinHeight(dp(48));
+        show.setOnCheckedChangeListener((button, checked) -> {
+            passphrase.setTransformationMethod(checked ? null : PasswordTransformationMethod.getInstance());
+            passphrase.setSelection(passphrase.length());
+        });
+        add(fields, show, 12);
+        Runnable updatePassphraseState = () -> {
+            boolean secret = security.getCheckedRadioButtonId() != open.getId();
+            passphrase.setEnabled(secret);
+            passphrase.setAlpha(secret ? 1f : 0.5f);
+            if (!secret) passphrase.setText("");
+        };
+        security.setOnCheckedChangeListener((group, id) -> updatePassphraseState.run());
+        updatePassphraseState.run();
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("认证网络").setView(scrollable(fields))
+                .setPositiveButton("保存", null).setNegativeButton("取消", null)
+                .setNeutralButton(unreadable ? "清除配置" : "恢复默认", null).create();
+        dialog.setOnShowListener(ignored -> {
+            secureDialog(dialog);
+            styleDialog(dialog);
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
+                int selected = security.getCheckedRadioButtonId();
+                String name = ssid.getText().toString().trim();
+                NetworkProfile profile;
+                try {
+                    profile = new NetworkProfile(name, selected, passphrase.getText().toString());
+                } catch (IllegalArgumentException error) {
+                    toast(error.getMessage());
+                    return;
+                }
+                try {
+                    NetworkProfile previous = networkProfile;
+                    store.saveNetwork(profile);
+                    if (!profile.sameAs(previous)) wifiConnector.removeSuggestion(previous);
+                    networkProfile = profile;
+                    networkProfileUnreadable = false;
+                    resultShown = false;
+                    refreshNetworkProfile();
+                    toast("认证网络已保存，下次一键认证将连接 " + profile.ssid);
+                    dialog.dismiss();
+                } catch (IOException error) {
+                    toast("保存失败。原网络配置未覆盖；若原数据损坏，请先清除配置。");
+                }
+            });
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(view -> {
+                if (!unreadable) {
+                    ssid.setText(NetworkProfile.defaultCampus().ssid);
+                    security.check(open.getId());
+                    passphrase.setText("");
+                    return;
+                }
+                new AlertDialog.Builder(MainActivity.this).setTitle("清除本机网络配置？")
+                        .setMessage("下次一键认证将使用默认网络 ahu.portal，不会影响学校账号。")
+                        .setNegativeButton("取消", null).setPositiveButton("清除", (confirm, which) -> {
+                            try {
+                                wifiConnector.removeSuggestion(networkProfile);
+                                store.clearNetwork();
+                                networkProfile = NetworkProfile.defaultCampus();
+                                networkProfileUnreadable = false;
+                                resultShown = false;
+                                refreshNetworkProfile();
+                                dialog.dismiss();
+                                toast("网络配置已清除");
+                            } catch (IOException error) { toast("清除失败，请重试。"); }
+                        }).show();
+            });
+        });
+        dialog.setOnDismissListener(ignored -> {
+            ssid.setText("");
+            passphrase.setText("");
+            ((InputMethodManager) getSystemService(INPUT_METHOD_SERVICE))
+                    .hideSoftInputFromWindow(passphrase.getWindowToken(), 0);
+        });
+        dialog.show();
+    }
+
+    private RadioButton radio(String text) {
+        RadioButton button = new RadioButton(this);
+        button.setText(text);
+        button.setTextColor(INK);
+        button.setTextSize(14);
+        button.setMinHeight(dp(44));
+        button.setPadding(dp(4), dp(2), dp(4), dp(2));
+        return button;
     }
 
     private void showAccount() {
@@ -427,7 +758,7 @@ public final class MainActivity extends Activity {
         try { current = ConnectionSettings.load(this); }
         catch (IOException error) { current = new ConnectionSettings(801, 12); toast("连接设置无法读取，可重新保存。"); }
         LinearLayout fields = dialogContent();
-        add(fields, label("校园 Wi-Fi：ahu.portal\n认证服务器：172.16.253.3\n仅适用于当前学校的 Dr.COM 门户。", 14, INK, false), 0);
+        add(fields, label("认证 Wi-Fi：" + networkProfile.ssid + "\n认证服务器：172.16.253.3\n仅适用于当前学校的 Dr.COM 门户。", 14, INK, false), 0);
         add(fields, label("认证端口（默认 801）", 12, MUTED, false), 20);
         EditText port = input("801", false);
         port.setInputType(InputType.TYPE_CLASS_NUMBER);
@@ -462,10 +793,11 @@ public final class MainActivity extends Activity {
     private void showPrivacy() {
         AlertDialog privacyDialog = new AlertDialog.Builder(this).setTitle("隐私与使用说明")
                 .setMessage("这是面向 ahu.portal 的非官方校园网工具。\n\n"
-                        + "账号、密码和最多 50 条连接记录仅在手机私有目录加密保存，排除系统云备份及换机迁移。卸载或清除应用数据后需重新填写。\n\n"
-                        + "应用不含广告、统计、云服务或自动更新；仅在你点击认证时，向 172.16.253.3 发送必要信息。\n\n"
+                        + "账号、密码、Wi-Fi 配置和最多 50 条连接记录仅在手机私有目录加密保存，排除系统云备份及换机迁移。卸载或清除应用数据后需重新填写。\n\n"
+                        + "点击一键认证时，应用先通过系统连接你保存的 Wi-Fi（Android 10 及以上；首次或换网时系统会请求确认），再向 172.16.253.3 提交认证。\n\n"
+                        + "应用不含广告、统计、云服务或自动更新；也不会在后台自动连接或认证。\n\n"
                         + "学校当前认证接口使用 HTTP，密码随学校协议发送；本地加密不能保护这段 HTTP 传输。请只在可信的校园 Wi-Fi 使用。\n\n"
-                        + "无需位置、照片或通讯录权限；因此应用不读取 Wi-Fi 名称，请自行确认已连接 ahu.portal。\n\n"
+                        + "Wi-Fi 连接权限（Android 10–12 为定位、Android 13 及以上为附近设备）仅用于发起系统 Wi-Fi 连接，不用于扫描周边网络，也不据此定位。\n\n"
                         + "首次安装的连接效果仍需在你的手机上验证。学校返回认证成功不代表任何网站都必然可达。")
                 .setPositiveButton("知道了", null).create();
         privacyDialog.setOnShowListener(ignored -> styleDialog(privacyDialog));
@@ -642,6 +974,10 @@ public final class MainActivity extends Activity {
     private void toast(String text) { Toast.makeText(this, text, Toast.LENGTH_LONG).show(); }
 
     @Override protected void onDestroy() {
+        pendingAccount = null;
+        pendingSettings = null;
+        pendingProfile = null;
+        if (wifiConnector != null) wifiConnector.close();
         client.cancel();
         executor.shutdownNow();
         super.onDestroy();

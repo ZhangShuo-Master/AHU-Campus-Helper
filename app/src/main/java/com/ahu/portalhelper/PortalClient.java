@@ -47,8 +47,14 @@ public final class PortalClient {
     }
 
     public PortalProtocol.Result login(LocalStore.Account account, ConnectionSettings settings) throws IOException {
+        return login(account, settings, null);
+    }
+
+    /** When preferredNetwork is supplied, it is the Network returned by the system Wi-Fi request. */
+    public PortalProtocol.Result login(LocalStore.Account account, ConnectionSettings settings,
+                                       Network preferredNetwork) throws IOException {
         cancelled = false;
-        Network wifi = findWifi();
+        Network wifi = preferredNetwork != null ? preferredNetwork : findWifi();
         if (wifi == null) throw new UserFacingException("请先连接 ahu.portal，再点击一键认证。");
         String phase = "访问认证首页";
         try {
