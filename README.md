@@ -2,9 +2,13 @@
 
 面向 `ahu.portal` 的非官方 Android 校园网认证工具（当前版本 **0.6.0**，`versionCode 10`），适配学校 **Dr.COM ePortal v4.5.2** 门户协议。点击“一键认证”后，应用按当前系统能力自动确认或请求连接所选 Wi-Fi，收到匹配的 Wi-Fi 网络后自动完成新版门户认证。Android 11 及以上支持系统保存/连接确认弹层；Android 10 尝试 `WifiNetworkSuggestion` 并提供系统 Wi-Fi 面板回退；Android 8–9 仍需预先手动连接。不需要 Root。
 
+- **适用系统**：Android 8–15（含鸿蒙 HarmonyOS 4.x 及以下兼容层；不支持 HarmonyOS NEXT 5.0+ 原生系统与 iOS）。
+- **真机验证说明**：当前版本仅以 Android 的 Xiaomi 设备完成真机验证。
+- **安装包下载**：前往 GitHub Releases 最新版本页面下载 `AHU-Campus-Helper-0.6.0.apk`（`https://github.com/ZhangShuo-Master/AHU-Campus-Helper/releases/latest`，并可对照同页 `SHA256SUMS.txt` 校验文件完整性）。
+
 ## 安装和使用
 
-1. 安装 `AHU-Campus-Helper-0.6.0.apk`。与本包应用 ID（`com.ahu.portalhelper`）相同、发布签名证书一致且 `versionCode` 不低于已装版本的旧版安装可直接覆盖升级；按已有真机覆盖实测，本机加密保存的校园账号与默认网络配置可保留（不含卸载或清除应用数据的场景）。
+1. 从 GitHub Releases（或本地 `dist/` 目录）下载并安装 `AHU-Campus-Helper-0.6.0.apk`。与本包应用 ID（`com.ahu.portalhelper`）相同、发布签名证书一致且 `versionCode` 不低于已装版本的旧版安装可直接覆盖升级；按已有真机覆盖实测，本机加密保存的校园账号与默认网络配置可保留（不含卸载或清除应用数据的场景）。
 2. 在校园 Wi-Fi 覆盖范围内打开应用。首次默认目标为 `ahu.portal`，之后默认使用应用上次成功连接的网络。
 3. 打开“安大校园网助手”，点击“校园网账号”卡片，填写平时学校网页登录所用的本人账号和密码。
 4. 点击“一键认证”。首次按提示允许精确定位权限（Android 13 及以上同时请求“附近设备”权限），并保持系统定位开关开启。权限仅用于扫描及确认 Wi-Fi 名称，不采集地理位置。
