@@ -51,8 +51,10 @@ public final class NetworkProfileTest {
         // Scan capabilities are mapped without user input.
         equal(NetworkProfile.SECURITY_OPEN,
                 NetworkProfile.securityFromCapabilities("[ESS]"), "open capabilities");
-        equal(NetworkProfile.SECURITY_OPEN,
-                NetworkProfile.securityFromCapabilities(null), "missing capabilities are open");
+        equal(-1, NetworkProfile.securityFromCapabilities(null), "missing capabilities cannot imply open");
+        equal(-1, NetworkProfile.securityFromCapabilities("[RSN-UNKNOWN][ESS]"), "unknown protection rejected");
+        equal(-1, NetworkProfile.securityFromCapabilities("[FUTURE][ESS]"), "future protection rejected");
+        reject(() -> new NetworkProfile("campus", NetworkProfile.SECURITY_WPA2, "密码密码密码密码"), "unsupported unicode passphrase rejected before OS request");
         equal(NetworkProfile.SECURITY_WPA2,
                 NetworkProfile.securityFromCapabilities("[WPA2-PSK-CCMP][ESS]"), "wpa2 capabilities");
         equal(NetworkProfile.SECURITY_WPA2,

@@ -119,14 +119,10 @@ public final class WifiScanner {
             String ssid = result.SSID == null ? "" : result.SSID;
             if (ssid.isEmpty() || "<unknown ssid>".equals(ssid) || ssid.indexOf('\0') >= 0) continue;
             int security = NetworkProfile.securityFromCapabilities(result.capabilities);
-            Nearby existing = strongest.get(ssid);
-            if (existing == null) {
-                strongest.put(ssid, new Nearby(ssid, result.level, security));
-            } else {
-                // Keep the strongest signal; prefer a supported row when duplicate BSSIDs disagree.
-                int bestLevel = Math.max(existing.level, result.level);
-                int bestSecurity = existing.security >= 0 ? existing.security : security;
-                strongest.put(ssid, new Nearby(ssid, bestLevel, bestSecurity));
+            String key = ssid + "\0" + security;
+            Nearby existing = strongest.get(key);
+            if (existing == null || result.level > existing.level) {
+                strongest.put(key, new Nearby(ssid, result.level, security));
             }
         }
         List<Nearby> list = new ArrayList<>(strongest.values());

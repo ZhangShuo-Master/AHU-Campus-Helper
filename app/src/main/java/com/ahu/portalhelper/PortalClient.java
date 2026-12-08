@@ -47,15 +47,12 @@ public final class PortalClient {
     }
 
     public PortalProtocol.Result login(LocalStore.Account account, ConnectionSettings settings) throws IOException {
-        return login(account, settings, null);
+        return login(account, settings, findWifi());
     }
 
-    /** When preferredNetwork is supplied, it is the Network returned by the system Wi-Fi request. */
-    public PortalProtocol.Result login(LocalStore.Account account, ConnectionSettings settings,
-                                       Network preferredNetwork) throws IOException {
-        cancelled = false;
-        Network wifi = preferredNetwork != null ? preferredNetwork : findWifi();
-        if (wifi == null) throw new UserFacingException("请先连接 ahu.portal，再点击一键认证。");
+    /** The connection coordinator supplies the exact selected Wi-Fi; never fall back to another network. */
+    public PortalProtocol.Result login(LocalStore.Account account, ConnectionSettings settings, Network wifi) throws IOException {
+        if (!isWifi(wifi)) throw new UserFacingException("所选 Wi-Fi 已断开，请重新点击一键认证。");
         String phase = "访问认证首页";
         try {
             String home = get(wifi, PortalProtocol.HOME_URL, settings);
@@ -75,14 +72,24 @@ public final class PortalClient {
             }
             phase = "读取认证脚本";
             String script = get(wifi, PortalProtocol.SCRIPT_URL, settings);
+            String versionScript = "";
+            if (PortalProtocol.needsVersionScript(script)) {
+                try {
+                    versionScript = get(wifi, PortalProtocol.VERSION_SCRIPT_URL, settings);
+                } catch (UserFacingException error) {
+                    if (cancelled) throw error;
+                    versionScript = get(wifi, PortalProtocol.BUNDLE_SCRIPT_URL, settings);
+                }
+            }
             phase = "读取认证配置";
-            String config = get(wifi, PortalProtocol.configUrl(script, settings.port), settings);
+            int apiPort = PortalProtocol.resolveApiPort(script, settings.port);
+            String config = get(wifi, PortalProtocol.loadConfigUrl(home, script, apiPort), settings);
             PortalProtocol.Session session = PortalProtocol.applyStatus(
-                    PortalProtocol.parseSession(home, script, config), status);
+                    PortalProtocol.parseSession(home, script, versionScript, config), status);
             // No application retry loop; the platform HTTP stack manages its own transport.
             phase = "提交认证";
             String response = get(wifi, PortalProtocol.loginUrl(session, account.username,
-                    account.password, settings.port), settings);
+                    account.password, apiPort), settings);
             PortalProtocol.Result result = PortalProtocol.parseLoginResponse(response);
             if (!result.success) throw new UserFacingException(result.message);
             // Let Android re-check its captive-portal state after the school's success response.
@@ -126,7 +133,7 @@ public final class PortalClient {
             connection.setReadTimeout(settings.timeoutSeconds * 1000);
             connection.setUseCaches(false);
             connection.setRequestProperty("Cache-Control", "no-store");
-            connection.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 15) CampusHelper/0.1");
+            connection.setRequestProperty("User-Agent", PortalProtocol.USER_AGENT);
             connection.setRequestProperty("Referer", PortalProtocol.HOME_URL);
             checkCancelled();
             int status = connection.getResponseCode();

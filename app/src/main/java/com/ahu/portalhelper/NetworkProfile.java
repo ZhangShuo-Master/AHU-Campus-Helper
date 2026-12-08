@@ -34,8 +34,8 @@ public final class NetworkProfile {
             if (length < 8 || length > 63) {
                 throw new IllegalArgumentException("Wi-Fi 密码应为 8–63 个字符");
             }
-            if (secret.indexOf('\0') >= 0) {
-                throw new IllegalArgumentException("Wi-Fi 密码不能包含空字符");
+            if (!secret.matches("[ -~]{8,63}")) {
+                throw new IllegalArgumentException("Wi-Fi 密码须为 8–63 位可打印 ASCII 字符");
             }
         }
         this.ssid = ssid;
@@ -71,7 +71,7 @@ public final class NetworkProfile {
      *         or -1 when the network uses a scheme this app cannot join (WEP, WPA, 802.1X, OWE…).
      */
     public static int securityFromCapabilities(String capabilities) {
-        if (capabilities == null) return SECURITY_OPEN;
+        if (capabilities == null || capabilities.isEmpty()) return -1;
         String caps = capabilities.toUpperCase(java.util.Locale.ROOT);
         if (caps.contains("WEP") || caps.contains("EAP") || caps.contains("SUITE_B_192")
                 || caps.contains("OWE") || caps.contains("WAPI")) {
@@ -85,8 +85,9 @@ public final class NetworkProfile {
         // WPA2/WPA3 transition networks advertise both SAE and PSK; a WPA2 passphrase works there.
         if (sae && psk) return SECURITY_WPA2;
         if (sae) return SECURITY_WPA3;
-        if (rsn || psk) return SECURITY_WPA2;
-        return SECURITY_OPEN;
+        if (rsn && psk) return SECURITY_WPA2;
+        if (rsn || psk) return -1;
+        return caps.matches("(?:\\[(?:ESS|WPS)\\])+") ? SECURITY_OPEN : -1;
     }
 
     /** Compares values without exposing the passphrase in logs or UI. */

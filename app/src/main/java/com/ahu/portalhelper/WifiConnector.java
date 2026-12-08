@@ -1,180 +1,203 @@
 package com.ahu.portalhelper;
 
 import android.content.Context;
+import android.content.Intent;
+import android.location.LocationManager;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.net.NetworkRequest;
+import android.net.wifi.WifiInfo;
 import android.net.wifi.WifiManager;
-import android.net.wifi.WifiNetworkSpecifier;
 import android.net.wifi.WifiNetworkSuggestion;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
-
+import android.provider.Settings;
+import java.util.ArrayList;
 import java.util.Collections;
-import java.util.List;
 
-/**
- * Connects to the selected network from inside the app, without opening system Settings.
- *
- * <p>On Android 10+ a {@link WifiNetworkSpecifier} request asks the system to join one specific
- * SSID. The system shows its own connection prompt the first time (and whenever Wi-Fi is off it
- * asks to enable Wi-Fi), then remembers the approval and reconnects without further prompts.
- *
- * <p>The same network is also registered as a {@link WifiNetworkSuggestion} so the platform can
- * keep using it for other apps after the portal login succeeds.
- */
+/** Observes system internet Wi-Fi, including captive portals. Never requests app-only local Wi-Fi. */
 public final class WifiConnector {
     public interface Callback {
-        void onAvailable(Network network, boolean suggestionReady);
+        void onConnected(Network network);
+        void onConfirmationNeeded(boolean wifiEnabled);
         void onFailure(String message);
     }
 
-    private static final int CONNECT_TIMEOUT_MS = 60_000;
-
+    private final Context context;
     private final ConnectivityManager connectivity;
-    private final WifiManager wifiManager;
-    private final Handler mainHandler = new Handler(Looper.getMainLooper());
-    private ConnectivityManager.NetworkCallback activeCallback;
+    private final WifiManager wifi;
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final ConnectionAttempt attempt = new ConnectionAttempt();
+    private ConnectivityManager.NetworkCallback observer;
 
     public WifiConnector(Context context) {
-        Context app = context.getApplicationContext();
-        connectivity = (ConnectivityManager) app.getSystemService(Context.CONNECTIVITY_SERVICE);
-        wifiManager = (WifiManager) app.getSystemService(Context.WIFI_SERVICE);
+        this.context = context.getApplicationContext();
+        connectivity = (ConnectivityManager) this.context.getSystemService(Context.CONNECTIVITY_SERVICE);
+        wifi = (WifiManager) this.context.getSystemService(Context.WIFI_SERVICE);
     }
 
-    /** True when the in-app connection request is available (Android 10+). */
-    public static boolean isSupported() {
-        return Build.VERSION.SDK_INT >= 29;
+    public boolean wifiEnabled() { return wifi != null && wifi.isWifiEnabled(); }
+
+    public boolean locationEnabled() {
+        LocationManager location = (LocationManager) context.getSystemService(Context.LOCATION_SERVICE);
+        if (location == null) return false;
+        if (Build.VERSION.SDK_INT >= 28) return location.isLocationEnabled();
+        return location.isProviderEnabled(LocationManager.GPS_PROVIDER)
+                || location.isProviderEnabled(LocationManager.NETWORK_PROVIDER);
     }
 
-    public boolean wifiEnabled() {
-        try {
-            return wifiManager != null && wifiManager.isWifiEnabled();
-        } catch (RuntimeException error) {
-            return false;
+    public void connect(NetworkProfile profile, Callback callback) {
+        close();
+        long token = attempt.begin(profile.ssid);
+        if (Build.VERSION.SDK_INT >= 31) {
+            observer = new ConnectivityManager.NetworkCallback(ConnectivityManager.NetworkCallback.FLAG_INCLUDE_LOCATION_INFO) {
+                @Override public void onCapabilitiesChanged(Network network, NetworkCapabilities caps) {
+                    acceptNetwork(network, caps, token, callback);
+                }
+            };
+        } else {
+            observer = new ConnectivityManager.NetworkCallback() {
+                @Override public void onCapabilitiesChanged(Network network, NetworkCapabilities caps) {
+                    acceptNetwork(network, caps, token, callback);
+                }
+            };
         }
+        try {
+            // INTERNET is present before validation on a real captive-portal Wi-Fi connection.
+            connectivity.registerNetworkCallback(new NetworkRequest.Builder()
+                    .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+                    .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build(), observer, handler);
+            if (Build.VERSION.SDK_INT < 31) {
+                Network connected = findConnected(profile.ssid);
+                if (connected != null && attempt.accept(token, profile.ssid)) {
+                    stopObserving();
+                    callback.onConnected(connected);
+                    return;
+                }
+            }
+            if (Build.VERSION.SDK_INT >= 29 && wifi != null) {
+                try { wifi.addNetworkSuggestions(Collections.singletonList(suggestion(profile))); }
+                catch (RuntimeException ignored) { /* The explicit OS consent flow remains available. */ }
+            }
+            handler.postDelayed(() -> {
+                if (attempt.isWaiting(token)) callback.onConfirmationNeeded(wifiEnabled());
+            }, wifiEnabled() ? 3500 : 0);
+            handler.postDelayed(() -> {
+                if (!attempt.isWaiting(token)) return;
+                close();
+                callback.onFailure("连接等待超时。请确认所选网络在附近、Wi-Fi 已开启，并允许系统连接提示后重试。");
+            }, 90000);
+        } catch (RuntimeException error) {
+            close();
+            callback.onFailure("无法确认所选 Wi-Fi，请允许附近设备和精确定位权限，并开启系统定位后重试。");
+        }
+    }
+
+    private void acceptNetwork(Network network, NetworkCapabilities caps, long token, Callback callback) {
+        if (normalWifi(caps) && attempt.accept(token, ssid(caps))) {
+            stopObserving();
+            callback.onConnected(network);
+        }
+    }
+
+    public Network findConnected(String expected) {
+        try {
+            for (Network network : connectivity.getAllNetworks()) {
+                NetworkCapabilities caps = connectivity.getNetworkCapabilities(network);
+                if (normalWifi(caps) && expected.equals(ssid(caps))) return network;
+            }
+        } catch (RuntimeException ignored) { }
+        return null;
     }
 
     /**
-     * Requests the saved network. The returned {@link Network} is the system object used for the
-     * portal request, so the traffic never falls back to mobile data.
+     * UI badge helper only: never returns a Network or authorizes portal credential submission.
+     * On Android 12+ synchronous NetworkCapabilities redacts SSID, so allow a single-Wi-Fi fallback
+     * only when exactly one non-VPN Wi-Fi network exists and it has INTERNET capability.
      */
-    public void connect(NetworkProfile profile, Callback callback) {
-        if (!isSupported()) {
-            callback.onFailure("此系统版本不支持应用内自动连接，请在系统 Wi-Fi 设置中连接 "
-                    + profile.ssid + " 后重试。");
-            return;
-        }
-        close();
-        // Register first: the system may join on its own once the network is in range.
-        final boolean suggestionReady = registerSuggestion(profile);
-
-        final WifiNetworkSpecifier specifier;
+    public boolean isBadgeConnected(String expected) {
+        if (expected == null || expected.isEmpty()) return false;
+        if (findConnected(expected) != null) return true;
+        if (Build.VERSION.SDK_INT < 31 || wifi == null) return false;
         try {
-            WifiNetworkSpecifier.Builder builder = new WifiNetworkSpecifier.Builder()
-                    .setSsid(profile.ssid);
-            if (profile.security == NetworkProfile.SECURITY_WPA2) {
-                builder.setWpa2Passphrase(profile.passphrase);
-            } else if (profile.security == NetworkProfile.SECURITY_WPA3) {
-                builder.setWpa3Passphrase(profile.passphrase);
+            int allWifiCount = 0;
+            NetworkCapabilities singleInternetWifiCaps = null;
+            for (Network network : connectivity.getAllNetworks()) {
+                NetworkCapabilities caps = connectivity.getNetworkCapabilities(network);
+                if (caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                        && !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
+                    allWifiCount++;
+                    if (normalWifi(caps)) singleInternetWifiCaps = caps;
+                }
             }
-            specifier = builder.build();
-        } catch (RuntimeException error) {
-            callback.onFailure("无法为此网络创建连接请求，请重新选择网络。");
-            return;
-        }
-
-        // A captive portal answers before the system validates internet access, so the request
-        // must not require NET_CAPABILITY_INTERNET.
-        NetworkRequest request = new NetworkRequest.Builder()
-                .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
-                .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-                .setNetworkSpecifier(specifier)
-                .build();
-
-        final ConnectivityManager.NetworkCallback requestCallback = new ConnectivityManager.NetworkCallback() {
-            private boolean available;
-
-            @Override public void onAvailable(Network network) {
-                // Ignore late callbacks from a request that close() or a newer connect() replaced.
-                if (activeCallback != this || available) return;
-                available = true;
-                callback.onAvailable(network, suggestionReady);
+            if (allWifiCount == 1 && singleInternetWifiCaps != null
+                    && ssid(singleInternetWifiCaps).isEmpty()) {
+                return expected.equals(extractSsid(wifi.getConnectionInfo()));
             }
-
-            @Override public void onUnavailable() {
-                if (activeCallback != this) return;
-                release(this);
-                callback.onFailure("未能连接 " + profile.ssid + "。请确认网络在范围内、密码正确，"
-                        + "并在系统提示中允许连接后重试。");
-            }
-        };
-
-        activeCallback = requestCallback;
-        try {
-            connectivity.requestNetwork(request, requestCallback, mainHandler, CONNECT_TIMEOUT_MS);
-        } catch (SecurityException error) {
-            release(requestCallback);
-            callback.onFailure("系统未允许应用连接 Wi-Fi。请在应用权限中允许“附近的设备”"
-                    + "（Android 13 及以上）或定位（Android 10–12）后重试。");
-        } catch (RuntimeException error) {
-            release(requestCallback);
-            callback.onFailure("无法发起 Wi-Fi 连接请求，请稍后重试。");
-        }
+        } catch (RuntimeException ignored) { }
+        return false;
     }
 
-    /** Cancels the pending request and releases the callback. */
-    public void close() {
-        ConnectivityManager.NetworkCallback callback = activeCallback;
-        activeCallback = null;
-        if (callback != null) {
-            try { connectivity.unregisterNetworkCallback(callback); }
+    private boolean normalWifi(NetworkCapabilities caps) {
+        return caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                && !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+                && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
+    }
+
+    private String ssid(NetworkCapabilities caps) {
+        WifiInfo info = null;
+        if (Build.VERSION.SDK_INT >= 29 && caps.getTransportInfo() instanceof WifiInfo) {
+            info = (WifiInfo) caps.getTransportInfo();
+        }
+        // Older devices expose only one infrastructure Wi-Fi connection through WifiManager.
+        if (info == null && Build.VERSION.SDK_INT < 31 && wifi != null) info = wifi.getConnectionInfo();
+        return extractSsid(info);
+    }
+
+    private static String extractSsid(WifiInfo info) {
+        if (info == null) return "";
+        String value = info.getSSID();
+        if (value == null || WifiManager.UNKNOWN_SSID.equals(value)) return "";
+        if (value.length() >= 2 && value.startsWith("\"") && value.endsWith("\"")) {
+            value = value.substring(1, value.length() - 1);
+        }
+        return value;
+    }
+
+    @android.annotation.TargetApi(29)
+    private WifiNetworkSuggestion suggestion(NetworkProfile profile) {
+        WifiNetworkSuggestion.Builder builder = new WifiNetworkSuggestion.Builder().setSsid(profile.ssid);
+        if (profile.security == NetworkProfile.SECURITY_WPA2) builder.setWpa2Passphrase(profile.passphrase);
+        if (profile.security == NetworkProfile.SECURITY_WPA3) builder.setWpa3Passphrase(profile.passphrase);
+        return builder.build();
+    }
+
+    /** Android 11+ explicit save/connect consent, not the full Settings application. */
+    @android.annotation.TargetApi(30)
+    public Intent consentIntent(NetworkProfile profile) {
+        ArrayList<WifiNetworkSuggestion> networks = new ArrayList<>();
+        networks.add(suggestion(profile));
+        return new Intent(Settings.ACTION_WIFI_ADD_NETWORKS)
+                .putParcelableArrayListExtra(Settings.EXTRA_WIFI_NETWORK_LIST, networks);
+    }
+
+    public void removeSuggestion(NetworkProfile profile) {
+        if (Build.VERSION.SDK_INT < 29 || wifi == null || profile == null) return;
+        try { wifi.removeNetworkSuggestions(Collections.singletonList(suggestion(profile))); }
+        catch (RuntimeException ignored) { }
+    }
+
+    private void stopObserving() {
+        handler.removeCallbacksAndMessages(null);
+        ConnectivityManager.NetworkCallback old = observer;
+        observer = null;
+        if (old != null) {
+            try { connectivity.unregisterNetworkCallback(old); }
             catch (RuntimeException ignored) { }
         }
     }
 
-    /** Adds the network as a system suggestion so other apps can use it after authentication. */
-    private boolean registerSuggestion(NetworkProfile profile) {
-        if (!isSupported() || wifiManager == null) return false;
-        try {
-            WifiNetworkSuggestion.Builder builder = new WifiNetworkSuggestion.Builder()
-                    .setSsid(profile.ssid);
-            if (profile.security == NetworkProfile.SECURITY_WPA2) {
-                builder.setWpa2Passphrase(profile.passphrase);
-            } else if (profile.security == NetworkProfile.SECURITY_WPA3) {
-                builder.setWpa3Passphrase(profile.passphrase);
-            }
-            int status = wifiManager.addNetworkSuggestions(
-                    Collections.singletonList(builder.build()));
-            return status == WifiManager.STATUS_NETWORK_SUGGESTIONS_SUCCESS;
-        } catch (RuntimeException error) {
-            return false;
-        }
-    }
-
-    /** Removes a previous suggestion when the user switches or clears the saved network. */
-    public void removeSuggestion(NetworkProfile profile) {
-        if (!isSupported() || wifiManager == null || profile == null) return;
-        try {
-            WifiNetworkSuggestion.Builder builder = new WifiNetworkSuggestion.Builder()
-                    .setSsid(profile.ssid);
-            if (profile.security == NetworkProfile.SECURITY_WPA2) {
-                builder.setWpa2Passphrase(profile.passphrase);
-            } else if (profile.security == NetworkProfile.SECURITY_WPA3) {
-                builder.setWpa3Passphrase(profile.passphrase);
-            }
-            List<WifiNetworkSuggestion> list = Collections.singletonList(builder.build());
-            wifiManager.removeNetworkSuggestions(list);
-        } catch (RuntimeException ignored) {
-            // Nothing to clean up; suggestions are also dropped when the app is uninstalled.
-        }
-    }
-
-    private void release(ConnectivityManager.NetworkCallback callback) {
-        if (activeCallback == callback) activeCallback = null;
-        try { connectivity.unregisterNetworkCallback(callback); }
-        catch (RuntimeException ignored) { }
-    }
+    public void close() { attempt.cancel(); stopObserving(); }
 }

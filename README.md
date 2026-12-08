@@ -1,65 +1,92 @@
 # 安大校园网助手
 
-面向 `ahu.portal` 的非官方 Android 校园网认证工具。打开应用点击“一键认证”，应用会在**应用内**连接上次选择的校园 Wi-Fi 并完成门户认证，不需要手动打开系统设置页。首版按小米 15 Ultra / Android 15 的需求开发，最低 Android 8.0，不需要 Root。
+面向 `ahu.portal` 的非官方 Android 校园网认证工具（当前版本 **0.6.0**，`versionCode 10`），适配学校 **Dr.COM ePortal v4.5.2** 门户协议。点击“一键认证”后，应用按当前系统能力自动确认或请求连接所选 Wi-Fi，收到匹配的 Wi-Fi 网络后自动完成新版门户认证。Android 11 及以上支持系统保存/连接确认弹层；Android 10 尝试 `WifiNetworkSuggestion` 并提供系统 Wi-Fi 面板回退；Android 8–9 仍需预先手动连接。不需要 Root。
 
 ## 安装和使用
 
-1. 把 `AHU-Campus-Helper-0.4.0.apk` 传到手机，在文件管理器中打开并安装。系统如提示，允许本次使用的文件管理器安装此来源的应用。已有旧版可直接覆盖安装，保留本机数据。
-2. 打开“安大校园网助手”，点击“校园网账号”卡片，填写平时学校网页登录所用的本人账号和密码。
-3. 点击“认证网络”卡片，应用会列出**手机当前能搜索到的真实 Wi-Fi**（读取系统扫描结果，不需要手输名称）。点击学校网络即可：开放网络直接选中并开始连接；WPA2/WPA3 网络只需输入一次密码。加密方式由扫描结果自动识别，不需要选择。
-4. 首次连接某个网络时，Android 会显示自己的连接确认；如果系统 Wi-Fi 处于关闭状态，系统会先询问是否打开 Wi-Fi。允许一次后，同一网络以后可直接连接。
-5. 之后每次回到校园，打开应用点击“一键认证”即可：当前已连接该网络就直接认证，未连接则由应用发起请求，系统直接连上后自动认证。需要换网时回到第 3 步，整个过程都在应用内完成。
+1. 安装 `AHU-Campus-Helper-0.6.0.apk`。与本包应用 ID（`com.ahu.portalhelper`）相同、发布签名证书一致且 `versionCode` 不低于已装版本的旧版安装可直接覆盖升级；按已有真机覆盖实测，本机加密保存的校园账号与默认网络配置可保留（不含卸载或清除应用数据的场景）。
+2. 在校园 Wi-Fi 覆盖范围内打开应用。首次默认目标为 `ahu.portal`，之后默认使用应用上次成功连接的网络。
+3. 打开“安大校园网助手”，点击“校园网账号”卡片，填写平时学校网页登录所用的本人账号和密码。
+4. 点击“一键认证”。首次按提示允许精确定位权限（Android 13 及以上同时请求“附近设备”权限），并保持系统定位开关开启。权限仅用于扫描及确认 Wi-Fi 名称，不采集地理位置。
+5. 系统可能弹出开启 Wi-Fi、保存或连接网络的确认框；允许后等待，应用自动继续认证，无须返回再点击一次。若系统未自动选择目标网络，会显示系统 Wi-Fi 面板供选择，不打开完整系统设置页。
+6. 点击“认证网络 · 记住上次 / 切换”可查看系统扫描到的附近网络。选择后连接并认证，开放网络无需 Wi-Fi 密码；WPA2/WPA3 个人网络需 Wi-Fi 密码。选择或连接失败不会覆盖上次成功连接的本地记录。
 
-说明：
+**系统边界：** 普通应用不能保证静默打开 Wi-Fi 或强制抢占其他网络。系统连接确认或面板仍可能出现；允许后由应用自动接续认证。本应用使用面向整机上网的网络建议/系统保存网络接口，不使用仅限应用内通信的 `WifiNetworkSpecifier`。仅在所选 SSID 的系统 Wi-Fi 连接被确认后提交凭据，不会改用移动网络或其他 Wi-Fi。
 
-- 网络列表来自系统扫描缓存，因此只显示手机此刻能看到的网络；不在附近时不会出现。
-- 第三方 Android 应用无法直接打开或关闭 Wi-Fi 开关，也无法绕过系统首次连接确认。这两步是系统强制弹窗，应用只在点击后发起请求，不会跳到系统 Wi-Fi 设置页。
-- 已认证时重复点击会显示“当前设备已认证”。应用先检查学校首页及在线状态接口；若提交后学校返回代码 2（终端 IP 已在线），同样显示已认证，不再误报账密错误。这只表示当前设备在线，不代表学校重新验证了本次保存的账密，也不会切换已在线的账号。
+已认证时重复点击会显示“当前设备已认证”。应用先检查学校首页及在线状态接口，若已确认在线则直接结束，不再读取后续脚本或提交认证；若提交后学校返回代码 2（终端 IP 已在线），同样显示已认证，不再误报账密错误。这只表示当前设备在线，不代表学校重新验证了本次保存的账密，也不会切换已在线的账号。
 
-0.4.0 更新：恢复应用内网络选择与连接。认证网络列出系统扫描到的真实 Wi-Fi，点选即可在应用内连接，不再跳转系统 Wi-Fi 设置页；开放 / WPA2 / WPA3 自动识别，加密网络只需输入密码。一键认证会自动连接上次网络后认证，Wi-Fi 关闭时由系统请求开启。Wi-Fi 配置（名称、加密方式、密码）与账号一起加密保存。
+当前门户适配从 `a41.js` 读取 `epHTTPPort`（默认 803）与传输参数，按需读取 `a59.js` / `a40.js` 获取 `jsVersion`，经 `/eportal/portal/page/loadConfig` 获取动态方案，对账密按校方约定执行 UTF-8 Base64 与逐字节异或十六进制编码后提交至 `/eportal/portal/login`。首页徽标在 Android 12+ 单 Wi-Fi 场景下支持辅助显示当前已连接目标网络，但认证连接入口仍严格等待系统回调确认。
 
-账号设置可修改或清除本机账密，不会修改学校服务器上的密码。连接记录仅保留最近 50 次结果，可清空。连接设置提供认证端口（默认 801）及每个请求的超时秒数（默认 12）。认证服务器固定为 `172.16.253.3`，不接受其他服务器地址。
+账号设置可修改或清除本机账密，不会修改学校服务器上的密码。连接记录仅保留最近 50 次结果，可清空。连接设置提供认证端口（默认 803，801/803 会自动跟随学校 `a41.js` 中的 `epHTTPPort`）及每个请求的超时秒数（默认 12）。认证服务器固定为 `172.16.253.3`，不接受其他服务器地址。
 
 向同学分享同一 APK 即可；安装包中不含任何个人账号、密码或连接记录，每个人首次自行填写。适用范围是同一学校、已适配的门户流程，不是其他学校校园网的通用工具。
 
 ## 隐私与安全设计
 
-- 账号、密码、Wi-Fi 名称与密码、历史记录用 Android Keystore 管理的 AES-256-GCM 密钥加密后存入应用私有 `noBackupFilesDir`；连接设置也仅放在此目录。
+- 账号、密码和历史记录用 Android Keystore 管理的 AES-256-GCM 密钥加密后存入应用私有 `noBackupFilesDir`；连接设置也仅放在此目录。
 - 禁用 Android 自动备份，并在旧版备份及 Android 12+ 数据提取规则中排除云备份和设备迁移。卸载或清除应用数据后需要重新填写。
-- 无广告、统计、云后台、自动更新、后台服务或应用层自动重试任务。应用自身不会在后台定时连接 Wi-Fi 或定时认证；连接只在你点击后发起一次。
-- 扫描结果只在选择框打开期间使用，不落盘、不上传、不用于推导位置。应用不生成或接受手输的网络名称。
-- 读取 Wi-Fi 列表与当前名称、发起指定网络连接需要定位权限（Android 系统限制，Android 13 及以上还使用“附近的设备”权限）；应用不申请通讯录、照片或存储权限。
-- 认证请求绑定当次连接的 Wi-Fi 网络，不使用移动数据通道。拒绝 HTTP 重定向；对目标 IP 做显式检查。
+- 无广告、统计、云后台、自动更新、后台服务或应用层自动重试任务。没有网络日志输出；异常原文和服务器任意文本不会进入界面或历史。
+- 精确定位权限及（Android 13+）附近设备权限用于扫描和确认 Wi-Fi；不申请后台定位、通讯录、照片或存储权限。系统扫描缓存仅显示在选择框中，不保存、不上传。
+- 上次成功连接的 SSID、加密类型及必要的 Wi-Fi 密码同样在本机加密保存。允许系统保存 Wi-Fi 时，系统另行管理这份 Wi-Fi 配置，其备份行为由手机设置控制；校园账号密码不会放进系统 Wi-Fi 配置。
+- 认证请求绑定当次已连接的 Wi-Fi 网络，不使用默认的移动数据通道。拒绝 HTTP 重定向；对目标 IP 做显式检查。
 - 不使用 WebView，不保存浏览器 Cookie。凭据输入关闭系统自动填充和界面状态保存；应用窗口屏蔽系统截图及最近任务预览。
-- Wi-Fi 密码不进入连接记录、日志或界面回显，只用于系统连接请求；密码错误时只提示固定文案。
 
-**传输边界：** 学校目前公开页面的实际认证接口使用 HTTP GET，账密会作为必要认证参数发送给学校服务器。百分号编码不是加密，本地加密不能保护这段 HTTP 链路；网络路径上的设备及学校服务器仍可能接触这些参数。应用不使用不受信任的 HTTPS 证书，也不绕过证书验证。请仅在可信校园 Wi-Fi 上使用。
+**传输边界：** 学校目前公开页面的实际认证接口使用明文 HTTP GET；新版页面启用 `page_data_encrypt=1` 后，应用会按照学校公开脚本 `a41.js` 的逻辑对参数做 Base64 与单字节异或混淆传输，但这只是与校方脚本一致的编码混淆，**不是密码学意义上的端到端加密**。网络路径上的设备及学校服务器仍可能还原参数；本地 Keystore 加密也不能替代传输安全。应用不使用不受信任的 HTTPS 证书，也不绕过证书验证。请仅在可信校园 Wi-Fi 上使用。
 
 ## 验证情况和限制
 
-- 已核对学校公开 HTML 和 JavaScript 中实际使用的登录接口，以及代码 2 的“终端 IP 已在线”定义。真机测试由用户在手机端点击认证，账密仅由手机应用发送至学校。
-- 离线协议与配置校验测试共 153 项断言，覆盖动态 IP、网段匹配、特殊字符、固定目标、异常响应、JSONP、代码 2、防止错误判为成功、Wi-Fi 名称校验与加密方式识别。
-- 发布前执行 `assembleRelease`、`lintRelease` 并检查签名与权限。具体构建结果见交付包中的 `VERIFICATION.md`。
-- 2026-10-27 已在用户的小米 15 Ultra / Android 15 上覆盖安装 0.1.2；用户确认重复点击显示“当前设备已认证”。用户此前确认账号可正常保存。0.4.0 的应用内网络列表、连接与自动认证流程待真机覆盖安装后验证。
-- 当前支持直接访问入口、IPv4、无验证码、学校按 IP 选择页面的已核实认证方式 1 和 8。若页面结构、网段规则或认证协议改变，应用会提示未完成，不猜测账密反复尝试。
+- 已只读核对学校公开 HTML 和 JavaScript（`a41.js`、`a43.js`、`a44.js`、`a59.js`、`a40.js` 及 `page/loadConfig`）中实际使用的登录接口，以及代码 2 的“终端 IP 已在线”定义。真机测试由用户在已授权的手机端完成，账密仅由手机应用发送至学校。
+- 仓库离线测试（`tools/test.ps1`）包含 2,679 项门户协议、39 项 Wi-Fi 配置和 12 项连接事件判定断言（共 2,730 项），覆盖加密/Base64 往返编解码、动态端口、选错网络、取消、旧回调、重复回调及异常响应拒收。
+- 发布前执行 `assembleRelease`、`lintRelease` 并检查包名、版本、签名、对齐与权限。
+- 当前支持直接访问入口、IPv4、无验证码、`port_mode=0`、`apg_switch=0`、`en_md5=0`：现网已观测到认证方式 1，应用代码同时兼容方式 8（方式 8 未单独现网实测）。若学校启用验证码、MD5、APG 校验或修改接口结构，应用会提示未完成并停止，不猜测账密反复尝试。
 
-第一次手机测试建议按顺序确认：安装并保存账号 → 点击认证网络看到附近 Wi-Fi（含学校网络）→ 选择后应用内发起连接 → 一键认证成功 → 再次点击显示已认证 → 关闭重开应用后仍记住网络 → 切换网络并重新认证 → 关闭系统 Wi-Fi 后点一键认证，确认系统提示开启 Wi-Fi。如遇到失败，反馈界面上的固定提示即可，不要发送密码、完整请求 URL 或包含凭据的抓包。
+第一次手机测试建议按顺序确认：安装并保存账号 → 关闭重开应用后账号仍在 → 点击认证后正常上网 → 离开后重连再认证 → 修改/删除账号和清空记录。如遇到失败，反馈界面上的固定提示即可，不要发送密码、完整请求 URL 或包含凭据的抓包。
+
+## 文档位置说明
+
+- **交付目录（`dist/`，共五件文件）**：同目录下直接提供 `VERIFICATION.md`（当前版本验证记录）与 `SHA256SUMS.txt`（APK 与源码压缩包 SHA-256 校验清单），本文件在此处对应 `使用说明.md`。
+- **源码仓库或解压后的源码包（`AHU-Campus-Helper/`）**：
+  - `docs/VERIFICATION.md`：完整构建、测试、签名与真机验证记录（规范源）；
+  - `docs/ARCHITECTURE.md`：项目目录结构、模块职责、构建约束与变更-文档同步矩阵；
+  - `docs/auto-wifi.md`：自动连网流程、系统弹层与各 Android 版本权限边界；
+  - `docs/portal-protocol.md`：学校 Dr.COM ePortal v4.5.2 协议观测证据、参数映射与静态扫描边界；
+  - `AGENTS.md`：仓库维护、文档同步与安全红线规范。
 
 ## 源码和构建
 
 原生 Java + Android SDK，无第三方运行时依赖。包名 `com.ahu.portalhelper`，`compileSdk/targetSdk 35`、`minSdk 26`，AGP 8.7.3、Gradle 8.9、JDK 17。
 
-当前工作目录已准备便携工具链，执行：
+维护环境已准备便携工具链（`tools/build.ps1` 会在路径包含非 ASCII 字符时自动建立临时 ASCII 目录联接），常用命令：
 
 ```powershell
+# 运行仓库离线测试（2,730 项断言）
 powershell -ExecutionPolicy Bypass -File tools/test.ps1
+
+# 执行 release 构建与 lint
 powershell -ExecutionPolicy Bypass -File tools/build.ps1
+
+# 需要绕过构建缓存、强制重跑 release 与 lint 时
+powershell -ExecutionPolicy Bypass -Command "& '.\tools\build.ps1' -Tasks @('assembleRelease', 'lintRelease', '--no-build-cache', '--rerun-tasks')"
+
+# 运行隔离打包与恢复验收回归（正式发布前置门槛，不触碰 dist/）
+python -B tools/test_package.py
+
+# 打包正式发布五件套至 dist/（校验签名证书、对齐、文档与源码清单）
+python -B tools/package.py
 ```
 
-APK 输出到 `app/build/outputs/apk/release/app-release.apk`。源码分享包不包含体积较大的工具链；在新电脑可使用 Android Studio 或自行安装 JDK 17、SDK 35、Build Tools 35.0.0，再配置 `JAVA_HOME` 和 `local.properties` 的 `sdk.dir`。
+Release APK 输出到 `app/build/outputs/apk/release/app-release.apk`。源码分享包不包含体积较大的便携工具链；在新电脑可使用 Android Studio 或自行安装 JDK 17、SDK 35、Build Tools 35.0.0，再配置 `JAVA_HOME` 和本机 `local.properties` 的 `sdk.dir`。
 
-发布签名密钥和口令文件仅保留在当前电脑 `.signing/`，不在源码包或 APK 中；不要分享该目录。需备份以便后续生成能够覆盖安装的更新。源码在没有 `.signing/release.properties` 时可以构建未签名 release，另行配置自己的发布签名，或构建 debug 用于个人调试。其他人的独立签名版本不能直接覆盖当前签名的安装包。
+发布签名密钥和口令文件仅保留在本机 `.signing/`，不在源码包或 APK 中，切勿分享该目录；请妥善备份以便后续生成能够覆盖安装的更新。没有 `.signing/release.properties` 时，Gradle 会构建未签名 release，可使用独立开发输出入口 `python tools/package.py --unsigned-output-dir <空目录>` 打包无签名开发产物（不会触碰 `dist/`），或另行配置自己的发布签名。其他签名证书构建的安装包不能直接覆盖当前官方签名的安装。
 
-debug 构建专用于界面预览，包名为 `com.ahu.portalhelper.preview`，移除 INTERNET 权限，与正式应用的数据隔离。安装 debug APK 后，可运行 `tools/capture-preview.ps1 -Scenario ready`（也支持 success/error/empty）生成虚构账号的本地渲染图。预览包不能用于真实校园网认证；正式发布请使用 release APK。
+在 Git 工作树中，可通过环境变量 `CAMPUS_TOOLCHAIN_ROOT` 指向保存 `.tools` 的目录，通过 `CAMPUS_SIGNING_ROOT` 指向保存 `.signing` 的目录。构建结果仍写入当前工作树；密钥不复制进源码，也不提交 Git。
 
-核心文件：`MainActivity.java`（界面与流程编排）、`PortalClient.java`（Wi-Fi 请求及目标限制）、`PortalProtocol.java`（门户解析）、`LocalStore.java`（本地加密）、`ConnectionSettings.java`（连接配置）、`NetworkProfile.java`（认证网络配置）、`WifiScanner.java`（系统扫描结果）、`WifiConnector.java`（应用内连接与系统建议）。项目结构、模块职责与维护流程见 `docs/ARCHITECTURE.md`；协议证据及边界见 `docs/portal-protocol.md`。
+debug 构建专用于隔离界面预览，包名为 `com.ahu.portalhelper.preview`，移除 `INTERNET` 权限，与正式应用的数据完全隔离。默认 `tools/build.ps1` 仅构建 release 与 lint；如需界面预览，请先单独执行：
+
+```powershell
+powershell -ExecutionPolicy Bypass -Command "& '.\tools\build.ps1' -Tasks @('assembleDebug')"
+```
+
+构建产物位于 `app/build/outputs/apk/debug/app-debug.apk`。先将该隔离预览包安装到测试手机，再运行 `powershell -ExecutionPolicy Bypass -File tools/capture-preview.ps1 -Scenario ready`（亦支持 `success` / `error` / `empty`），生成的虚构账号本地渲染 PNG 输出至 `build/ui-previews/`。预览包不能用于真实校园网认证，正式发布请使用 release APK。
+
+核心文件：`MainActivity.java`（界面与连接状态机）、`WifiConnector.java`（系统 Wi-Fi 建议与连接监听）、`WifiScanner.java`（可见网络列表）、`ConnectionAttempt.java`（异步连接防串台门控）、`PortalClient.java`（Wi-Fi 绑定与 HTTP 传输）、`PortalProtocol.java`（门户解析与参数编码）、`LocalStore.java`（本地加密）、`ConnectionSettings.java`（连接配置）、`NetworkProfile.java`（认证网络配置）。

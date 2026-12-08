@@ -10,6 +10,9 @@ import java.util.Properties;
 
 /** Non-secret preferences also stay outside Android backup and device transfer. */
 public final class ConnectionSettings {
+    public static final int DEFAULT_PORT = PortalProtocol.DEFAULT_PORT;
+    public static final int DEFAULT_TIMEOUT_SECONDS = 12;
+
     public final int port;
     public final int timeoutSeconds;
 
@@ -29,7 +32,7 @@ public final class ConnectionSettings {
         AtomicFile file = file(context);
         if (!file.getBaseFile().exists()
                 && !new File(file.getBaseFile().getPath() + ".bak").exists()) {
-            return new ConnectionSettings(801, 12);
+            return new ConnectionSettings(DEFAULT_PORT, DEFAULT_TIMEOUT_SECONDS);
         }
         Properties values = new Properties();
         try (FileInputStream in = file.openRead()) {

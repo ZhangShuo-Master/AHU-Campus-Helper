@@ -236,9 +236,12 @@ public final class LocalStore {
             // Profiles written before 0.4.0 only stored the SSID of an open network.
             Object security = object.opt("security");
             Object passphrase = object.opt("passphrase");
-            int securityType = security instanceof Integer
-                    ? (Integer) security : NetworkProfile.SECURITY_OPEN;
-            String secret = passphrase instanceof String ? (String) passphrase : "";
+            if ((security != null || passphrase != null)
+                    && (!(security instanceof Integer) || !(passphrase instanceof String))) {
+                throw new JSONException("Invalid security fields");
+            }
+            int securityType = security == null ? NetworkProfile.SECURITY_OPEN : (Integer) security;
+            String secret = passphrase == null ? "" : (String) passphrase;
             return new NetworkProfile((String) ssid, securityType, secret);
         } catch (JSONException | IllegalArgumentException error) {
             throw new IOException("本地网络配置损坏，请明确清除后重新设置", error);

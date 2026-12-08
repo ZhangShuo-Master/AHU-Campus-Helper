@@ -3,7 +3,8 @@ plugins {
 }
 
 def releaseProperties = new Properties()
-def releasePropertiesFile = rootProject.file('.signing/release.properties')
+def signingRoot = System.getenv('CAMPUS_SIGNING_ROOT') ? file(System.getenv('CAMPUS_SIGNING_ROOT')) : rootProject.projectDir
+def releasePropertiesFile = new File(signingRoot, '.signing/release.properties')
 if (releasePropertiesFile.exists()) {
     releasePropertiesFile.withInputStream { releaseProperties.load(it) }
 }
@@ -17,14 +18,14 @@ android {
         applicationId 'com.ahu.portalhelper'
         minSdk 26
         targetSdk 35
-        versionCode 8
-        versionName '0.4.0'
+        versionCode 10
+        versionName '0.6.0'
     }
 
     signingConfigs {
         release {
             if (releasePropertiesFile.exists()) {
-                storeFile rootProject.file(releaseProperties.getProperty('storeFile'))
+                storeFile new File(signingRoot, releaseProperties.getProperty('storeFile'))
                 storePassword releaseProperties.getProperty('storePassword')
                 keyAlias releaseProperties.getProperty('keyAlias')
                 keyPassword releaseProperties.getProperty('keyPassword')
